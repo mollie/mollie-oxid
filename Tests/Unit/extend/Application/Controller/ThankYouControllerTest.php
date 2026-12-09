@@ -5,6 +5,7 @@ namespace Mollie\Payment\Tests\Unit\extend\Application\Controller;
 use Mollie\Payment\Application\Controller\MollieExpress;
 use OxidEsales\Eshop\Application\Controller\ThankYouController;
 use OxidEsales\Eshop\Application\Model\Basket;
+use OxidEsales\Eshop\Application\Model\BasketReservation;
 use OxidEsales\Eshop\Core\Registry;
 use OxidEsales\Eshop\Core\Utils;
 use OxidEsales\TestingLibrary\UnitTestCase;
@@ -66,5 +67,43 @@ class ThankYouControllerTest extends UnitTestCase
         $this->getController()->init();
 
         $this->assertEquals('', (string)Registry::getSession()->getBasket()->getCardMessage());
+    }
+
+    /**
+     * @param  bool $blReservationEnabled
+     * @return void
+     */
+    protected function runRestoreSavedBasket($blReservationEnabled)
+    {
+        $this->setConfigParam('blPsBasketReservationEnabled', $blReservationEnabled);
+
+        $oBasket = $this->getMockBuilder(Basket::class)->disableOriginalConstructor()->setMethods(['calculateBasket'])->getMock();
+        $oBasket->expects($this->once())->method('calculateBasket')->with(true); // saves the basket of the user again
+
+        $oReservation = $this->getMockBuilder(BasketReservation::class)->disableOriginalConstructor()->setMethods(['reserveBasket'])->getMock();
+        $oReservation->expects($blReservationEnabled ? $this->once() : $this->never())->method('reserveBasket')->with($oBasket);
+
+        $oSession = Registry::getSession();
+        $oProperty = new \ReflectionProperty(get_class($oSession), '_oBasketReservations');
+        $oProperty->setAccessible(true);
+        $oPrevious = $oProperty->getValue($oSession);
+        $oProperty->setValue($oSession, $oReservation);
+
+        $oController = $this->getController();
+        $oMethod = new \ReflectionMethod($oController, 'mollieRestoreSavedBasket');
+        $oMethod->setAccessible(true);
+        $oMethod->invoke($oController, $oBasket);
+
+        $oProperty->setValue($oSession, $oPrevious);
+    }
+
+    public function testMollieRestoreSavedBasket()
+    {
+        $this->runRestoreSavedBasket(false);
+    }
+
+    public function testMollieRestoreSavedBasketWithReservations()
+    {
+        $this->runRestoreSavedBasket(true);
     }
 }

@@ -124,9 +124,11 @@ class Express
      *
      * @param  double $dAmount
      * @param  string $sCurrency
+     * @param  bool   $blCheckMollie false: only the settings of the shop are checked, not the payment methods of Mollie
+     *                               (used while the page is rendered, the session request checks them before the buttons are shown)
      * @return array
      */
-    public function getAvailableWallets($dAmount, $sCurrency)
+    public function getAvailableWallets($dAmount, $sCurrency, $blCheckMollie = true)
     {
         $aWallets = [];
         if (Payment::getInstance()->getMollieMode() != 'live') { // The Mollie sessions API has no test mode yet
@@ -158,11 +160,13 @@ class Express
             if ($oPaymentModel->isExpressButtonActive() === false || $oPaymentModel->isCurrencySupported($sCurrency) === false) {
                 continue;
             }
-            if ($aMolliePaymentMethods === null) {
-                $aMolliePaymentMethods = $this->getMolliePaymentMethods($dAmount, $sCurrency);
-            }
-            if (!in_array($oPaymentModel->getMolliePaymentCode(), $aMolliePaymentMethods)) {
-                continue;
+            if ($blCheckMollie === true) {
+                if ($aMolliePaymentMethods === null) {
+                    $aMolliePaymentMethods = $this->getMolliePaymentMethods($dAmount, $sCurrency);
+                }
+                if (!in_array($oPaymentModel->getMolliePaymentCode(), $aMolliePaymentMethods)) {
+                    continue;
+                }
             }
 
             $aWallets[$oPaymentModel->getExpressWallet()] = $sPaymentId;
@@ -288,7 +292,7 @@ class Express
 
         $aVouchers = [];
         foreach ($oBasket->getVouchers() as $oVoucher) {
-            $aVouchers[] = $oVoucher->sVoucherNr;
+            $aVouchers[] = $oVoucher->sVoucherId;
         }
 
         return [
@@ -393,6 +397,44 @@ class Express
     }
 
     /**
+     * Returns a user with the user groups a new guest customer of the given country gets
+     * Payment methods, delivery sets, discounts and prices can depend on the user groups. The user object is never saved.
+     *
+     * @param  string $sCountryId
+     * @return User
+     */
+    public function getTemporaryGuestUser($sCountryId)
+    {
+        $oUser = oxNew(User::class);
+        $oUser->setId(UtilsObject::getInstance()->generateUId());
+        $oUser->oxuser__oxcountryid = new Field($sCountryId);
+        $oUser->mollieSetTemporaryGuestGroups();
+        return $oUser;
+    }
+
+    /**
+     * Creates the basket of a guest for the amount of the express session
+     * The order of a guest is calculated with the user groups of a new guest customer (see getShippingUser), so the
+     * amount has to be calculated with them as well. The country of the wallet address is not known yet, the first
+     * home country of the shop is used.
+     *
+     * @param  array $aSnapshot
+     * @return Basket
+     */
+    public function createGuestBasket($aSnapshot)
+    {
+        $sCountryId = '';
+        $aHomeCountries = (array)Registry::getConfig()->getConfigParam('aHomeCountry');
+        if (!empty($aHomeCountries)) {
+            $sCountryId = reset($aHomeCountries);
+        }
+
+        $oExpressSession = oxNew(ExpressSession::class); // only as container of the snapshot, it is not saved
+        $oExpressSession->setSnapshot($aSnapshot);
+        return $this->createBasketFromSnapshot($oExpressSession, $this->getTemporaryGuestUser($sCountryId));
+    }
+
+    /**
      * Returns a user with the (partial) shipping address from Mollie for determining the delivery methods
      * The user of the express session is used if there is one, so that user group dependent rules apply
      * The user object is never saved
@@ -406,16 +448,10 @@ class Express
     {
         $oUser = oxNew(User::class);
         $sUserId = $oExpressSession->mollieexpresssession__oxuserid->value;
-        $blGuest = false;
         if (empty($sUserId) || $oUser->load($sUserId) === false) {
-            $oUser = oxNew(User::class);
-            $oUser->setId(UtilsObject::getInstance()->generateUId());
-            $blGuest = true;
-        }
-
-        $oUser->oxuser__oxcountryid = new Field($sCountryId);
-        if ($blGuest === true) { // payment methods and delivery sets are assigned to user groups
-            $oUser->mollieSetTemporaryGuestGroups();
+            $oUser = $this->getTemporaryGuestUser($sCountryId);
+        } else {
+            $oUser->oxuser__oxcountryid = new Field($sCountryId);
         }
         $oUser->oxuser__oxzip = new Field(isset($aAddress['postalCode']) ? (string)$aAddress['postalCode'] : '');
         $oUser->oxuser__oxcity = new Field(isset($aAddress['city']) ? (string)$aAddress['city'] : '');
@@ -466,8 +502,12 @@ class Express
         Registry::getSession()->deleteVariable('blAddedNewItem');
 
         if (!empty($aSnapshot['vouchers'])) {
-            foreach ($aSnapshot['vouchers'] as $sVoucherNr) {
-                $oBasket->addVoucher($sVoucherNr);
+            // The vouchers are still reserved by the basket of the customer, so the availability check would drop them.
+            // They were checked when they were added to the basket and before the payment (validateSubmit).
+            // Without the check the vouchers are loaded by their id.
+            $oBasket->setSkipVouchersChecking(true);
+            foreach ($aSnapshot['vouchers'] as $sVoucherId) {
+                $oBasket->addVoucher($sVoucherId);
             }
         }
 

@@ -6,6 +6,7 @@
     <div class="mollie-express mollie-express-[{$_mollie_source}]"
          data-mollie-express="[{$_mollie_source}]"
          data-shop-url="[{$oViewConf->mollieGetShopUrl()|escape}]"
+         data-stoken="[{$oViewConf->getSessionChallengeToken()}]"
          data-error-message="[{"MOLLIE_ERROR_SOMETHING_WENT_WRONG"|oxmultilangassign|escape}]"
          data-selection-changed-message="[{"MOLLIE_EXPRESS_SELECTION_CHANGED"|oxmultilangassign|escape}]"
          style="display: none;">

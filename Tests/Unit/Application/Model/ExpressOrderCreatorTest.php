@@ -93,6 +93,31 @@ class ExpressOrderCreatorTest extends UnitTestCase
         return $oPayment;
     }
 
+    /**
+     * @param  array $aPaymentIds payment ids allowed for the delivery set and the user
+     * @return void
+     */
+    protected function mockPaymentList($aPaymentIds)
+    {
+        $aPayments = [];
+        foreach ($aPaymentIds as $sPaymentId) {
+            $aPayments[$sPaymentId] = new \stdClass();
+        }
+        $oPaymentList = $this->getMockBuilder(\OxidEsales\Eshop\Application\Model\PaymentList::class)->disableOriginalConstructor()->setMethods(['getPaymentList'])->getMock();
+        $oPaymentList->method('getPaymentList')->willReturn($aPayments);
+        UtilsObject::setClassInstance(\OxidEsales\Eshop\Application\Model\PaymentList::class, $oPaymentList);
+    }
+
+    /**
+     * @return Basket
+     */
+    protected function getOrderBasket()
+    {
+        $oBasket = $this->getMockBuilder(Basket::class)->disableOriginalConstructor()->getMock();
+        $oBasket->method('getPrice')->willReturn(new \OxidEsales\Eshop\Core\Price(10.00));
+        return $oBasket;
+    }
+
     public function testCreateOrderCompletedSessionReturnsExistingOrder()
     {
         $oExpressSession = $this->createExpressSessionRow(ExpressSession::STATUS_COMPLETED);
@@ -219,7 +244,8 @@ class ExpressOrderCreatorTest extends UnitTestCase
         $oMolliePayment = $this->getMolliePayment();
 
         $oBasketUser = $this->getMockBuilder(User::class)->disableOriginalConstructor()->getMock();
-        $oBasket = $this->getMockBuilder(Basket::class)->disableOriginalConstructor()->getMock();
+        $oBasket = $this->getOrderBasket();
+        $this->mockPaymentList(['mollieapplepay', 'molliepaypal']);
 
         $oExpress = $this->getMockBuilder(Express::class)->setMethods(['setShopContext', 'getPaymentIdForMolliePayment', 'getShippingUser', 'createBasketFromSnapshot'])->getMock();
         $oExpress->expects($this->once())->method('setShopContext');
@@ -245,7 +271,8 @@ class ExpressOrderCreatorTest extends UnitTestCase
         $oPaymentModel = $this->getMockBuilder(ApplePay::class)->disableOriginalConstructor()->getMock();
         $oPaymentModel->method('getTransactionHandler')->willReturn($oTransactionHandler);
 
-        $oOrder = $this->getMockBuilder(Order::class)->disableOriginalConstructor()->setMethods(['mollieSetExpressPayment', 'finalizeOrder', 'mollieGetPaymentModel', 'getId'])->getMock();
+        $oOrder = $this->getMockBuilder(Order::class)->disableOriginalConstructor()->setMethods(['mollieSetExpressPayment', 'finalizeOrder', 'mollieGetPaymentModel', 'getId', 'mollieSetFolder'])->getMock();
+        $oOrder->expects($this->never())->method('mollieSetFolder'); // no problems folder
         $oOrder->expects($this->once())->method('mollieSetExpressPayment')->with($oMolliePayment);
         $oOrder->expects($this->once())->method('finalizeOrder')->with($oBasket, $oOrderUser)->willReturn(Order::ORDER_STATE_OK);
         $oOrder->method('mollieGetPaymentModel')->willReturn($oPaymentModel);
@@ -259,6 +286,119 @@ class ExpressOrderCreatorTest extends UnitTestCase
         $this->assertSame($oOrder, $result);
         $this->assertEquals('mollieapplepay', \OxidEsales\Eshop\Core\Registry::getSession()->getVariable('paymentid'));
         $this->assertNotEmpty(\OxidEsales\Eshop\Core\Registry::getSession()->getVariable('sess_challenge'));
+    }
+
+    /**
+     * @param  float $dOrderTotal
+     * @param  array $aAllowedPaymentIds
+     * @param  bool  $blMarkAsPaid
+     * @return void
+     */
+    protected function runFinalizeOrderProblem($dOrderTotal, $aAllowedPaymentIds, $blMarkAsPaid)
+    {
+        $oExpressSession = $this->createExpressSessionRow(ExpressSession::STATUS_OPEN);
+        $oMolliePayment = $this->getMolliePayment();
+        $this->mockPaymentList($aAllowedPaymentIds);
+
+        $oBasket = $this->getOrderBasket();
+        $oExpress = $this->getMockBuilder(Express::class)->setMethods(['setShopContext', 'getPaymentIdForMolliePayment', 'getShippingUser', 'createBasketFromSnapshot'])->getMock();
+        $oExpress->method('getPaymentIdForMolliePayment')->willReturn('mollieapplepay');
+        $oExpress->method('getShippingUser')->willReturn($this->getMockBuilder(User::class)->disableOriginalConstructor()->getMock());
+        $oExpress->method('createBasketFromSnapshot')->willReturn($oBasket);
+        UtilsObject::setClassInstance(Express::class, $oExpress);
+
+        $oOrderUser = $this->getMockBuilder(User::class)->disableOriginalConstructor()->setMethods(['onOrderExecute'])->getMock();
+        $oUserHelper = $this->getMockBuilder(UserHelper::class)->disableOriginalConstructor()->setMethods(['getExpressOrderUser'])->getMock();
+        $oUserHelper->method('getExpressOrderUser')->willReturn($oOrderUser);
+        UtilsObject::setClassInstance(UserHelper::class, $oUserHelper);
+
+        $oTransactionHandler = $this->getMockBuilder(PaymentTransactionHandler::class)->disableOriginalConstructor()->getMock();
+        $oPaymentModel = $this->getMockBuilder(ApplePay::class)->disableOriginalConstructor()->getMock();
+        $oPaymentModel->method('getTransactionHandler')->willReturn($oTransactionHandler);
+
+        $oOrder = $this->getMockBuilder(Order::class)->disableOriginalConstructor()
+            ->setMethods(['mollieSetExpressPayment', 'finalizeOrder', 'mollieGetPaymentModel', 'getId', 'mollieIsPaid', 'mollieMarkAsPaid', 'mollieSetFolder'])
+            ->getMock();
+        $oOrder->method('finalizeOrder')->willReturn(Order::ORDER_STATE_OK);
+        $oOrder->method('mollieGetPaymentModel')->willReturn($oPaymentModel);
+        $oOrder->method('getId')->willReturn('order123');
+        $oOrder->method('mollieIsPaid')->willReturn(false);
+        $oOrder->expects($blMarkAsPaid ? $this->once() : $this->never())->method('mollieMarkAsPaid');
+        $oOrder->expects($this->once())->method('mollieSetFolder')->with('ORDERFOLDER_PROBLEMS');
+        $oOrder->oxorder__oxtotalordersum = new Field($dOrderTotal);
+        $oOrder->oxorder__oxordernr = new Field(4711);
+        UtilsObject::setClassInstance(Order::class, $oOrder);
+
+        $this->assertSame($oOrder, (new ExpressOrderCreator())->createOrder($oExpressSession, $oMolliePayment));
+    }
+
+    public function testFinalizeOrderAmountDiffers()
+    {
+        $this->runFinalizeOrderProblem(9.50, ['mollieapplepay'], true); // i.e. other user group prices than for the session amount
+    }
+
+    public function testFinalizeOrderPaymentNotAllowedForDeliverySet()
+    {
+        $this->runFinalizeOrderProblem(10.00, ['molliepaypal'], false);
+    }
+
+    /**
+     * @param  string $sSessionUserId user of the express session (logged in when the session was created)
+     * @param  string $sPassword      password of the order user
+     * @param  bool   $blGroupsChanged
+     * @return void
+     */
+    protected function runFinalizeOrderUserGroups($sSessionUserId, $sPassword, $blGroupsChanged)
+    {
+        $oExpressSession = $this->createExpressSessionRow(ExpressSession::STATUS_OPEN, $sSessionUserId);
+        $this->mockPaymentList(['mollieapplepay']);
+
+        $oExpress = $this->getMockBuilder(Express::class)->setMethods(['setShopContext', 'getPaymentIdForMolliePayment', 'getShippingUser', 'createBasketFromSnapshot'])->getMock();
+        $oExpress->method('getPaymentIdForMolliePayment')->willReturn('mollieapplepay');
+        $oExpress->method('getShippingUser')->willReturn($this->getMockBuilder(User::class)->disableOriginalConstructor()->getMock());
+        $oExpress->method('createBasketFromSnapshot')->willReturn($this->getOrderBasket());
+        UtilsObject::setClassInstance(Express::class, $oExpress);
+
+        $oOrderUser = $this->getMockBuilder(User::class)->disableOriginalConstructor()->setMethods(['onOrderExecute', 'getId', 'load'])->getMock();
+        $oOrderUser->method('getId')->willReturn('account1');
+        $oOrderUser->method('load')->willReturn(true);
+        $oOrderUser->oxuser__oxpassword = new Field($sPassword);
+        $oOrderUser->oxuser__oxusername = new Field('max@example.com');
+        $oOrderUser->expects($blGroupsChanged ? $this->once() : $this->never())->method('onOrderExecute');
+        UtilsObject::setClassInstance(User::class, $oOrderUser);
+
+        $oUserHelper = $this->getMockBuilder(UserHelper::class)->disableOriginalConstructor()->setMethods(['getExpressOrderUser'])->getMock();
+        $oUserHelper->method('getExpressOrderUser')->willReturn($oOrderUser);
+        UtilsObject::setClassInstance(UserHelper::class, $oUserHelper);
+
+        $oTransactionHandler = $this->getMockBuilder(PaymentTransactionHandler::class)->disableOriginalConstructor()->getMock();
+        $oPaymentModel = $this->getMockBuilder(ApplePay::class)->disableOriginalConstructor()->getMock();
+        $oPaymentModel->method('getTransactionHandler')->willReturn($oTransactionHandler);
+
+        $oOrder = $this->getMockBuilder(Order::class)->disableOriginalConstructor()->setMethods(['mollieSetExpressPayment', 'finalizeOrder', 'mollieGetPaymentModel', 'getId', 'mollieSetFolder'])->getMock();
+        $oOrder->method('finalizeOrder')->willReturn(Order::ORDER_STATE_OK);
+        $oOrder->method('mollieGetPaymentModel')->willReturn($oPaymentModel);
+        $oOrder->method('getId')->willReturn('order123');
+        $oOrder->oxorder__oxtotalordersum = new Field(10.00);
+        $oOrder->oxorder__oxordernr = new Field(4711);
+        UtilsObject::setClassInstance(Order::class, $oOrder);
+
+        $this->assertSame($oOrder, (new ExpressOrderCreator())->createOrder($oExpressSession, $this->getMolliePayment()));
+    }
+
+    public function testFinalizeOrderAccountFoundByEmailKeepsUserGroups()
+    {
+        $this->runFinalizeOrderUserGroups('', 'passwordhash', false);
+    }
+
+    public function testFinalizeOrderGuestAccountFoundByEmailChangesUserGroups()
+    {
+        $this->runFinalizeOrderUserGroups('', '', true);
+    }
+
+    public function testFinalizeOrderLoggedInCustomerChangesUserGroups()
+    {
+        $this->runFinalizeOrderUserGroups('account1', 'passwordhash', true);
     }
 
     public function testFinalizeOrderStateError()

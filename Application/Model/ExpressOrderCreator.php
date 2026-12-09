@@ -7,6 +7,7 @@ use Mollie\Payment\Application\Helper\Logger;
 use Mollie\Payment\Application\Helper\User as UserHelper;
 use OxidEsales\Eshop\Application\Model\Country;
 use OxidEsales\Eshop\Application\Model\Order;
+use OxidEsales\Eshop\Application\Model\PaymentList;
 use OxidEsales\Eshop\Application\Model\User;
 use OxidEsales\Eshop\Core\Registry;
 use OxidEsales\Eshop\Core\UtilsObject;
@@ -111,12 +112,9 @@ class ExpressOrderCreator
             throw new \Exception('No active express payment method for Mollie method '.$oMolliePayment->method);
         }
 
-        $oBasket = $oExpress->createBasketFromSnapshot(
-            $oExpressSession,
-            $this->getBasketUser($oExpressSession, $oMolliePayment),
-            $sPaymentId,
-            $this->getShippingSetId($oMolliePayment)
-        );
+        $oBasketUser = $this->getBasketUser($oExpressSession, $oMolliePayment);
+        $sShippingSetId = $this->getShippingSetId($oMolliePayment);
+        $oBasket = $oExpress->createBasketFromSnapshot($oExpressSession, $oBasketUser, $sPaymentId, $sShippingSetId);
         $oOrderUser = $this->getOrderUser($oExpressSession, $oMolliePayment);
 
         // finalizeOrder takes the order id and the payment from the session, like in the regular checkout
@@ -130,16 +128,76 @@ class ExpressOrderCreator
         if ($iResult !== Order::ORDER_STATE_OK && $iResult !== Order::ORDER_STATE_MAILINGERROR) {
             throw new \Exception('finalizeOrder returned state '.$iResult);
         }
-        $oOrderUser->onOrderExecute($oBasket, $iResult); // user groups, same as in the regular checkout
-
-        if (abs($oMolliePayment->amount->value - $oOrder->oxorder__oxtotalordersum->value) >= 0.01) {
-            // The order is not marked as paid then and stays in the pending folder
-            Logger::logMessage('Express order '.$oOrder->oxorder__oxordernr->value.': paid amount '.$oMolliePayment->amount->value.' differs from order total '.$oOrder->oxorder__oxtotalordersum->value);
+        if ($this->isAccountOfOtherCustomer($oExpressSession, $oOrderUser) === true) {
+            // The email address of the wallet belongs to a customer account, but the customer was not logged in. The
+            // email address can be entered freely in the wallet, so the user groups of the account are not changed.
+            Logger::logMessage('Express order '.$oOrder->oxorder__oxordernr->value.' was assigned to the existing customer account '.$oOrderUser->oxuser__oxusername->value.' without login');
+        } else {
+            $oOrderUser->onOrderExecute($oBasket, $iResult); // user groups, same as in the regular checkout
         }
 
         $oOrder->mollieGetPaymentModel()->getTransactionHandler($oOrder)->processTransaction($oOrder, 'webhook');
 
+        // The order is already paid and can not be rejected anymore, so problems are logged and the order is moved
+        // to the problems folder for a manual check
+        $blProblem = false;
+        if (abs($oMolliePayment->amount->value - $oOrder->oxorder__oxtotalordersum->value) >= 0.01) {
+            // The transaction handler does not mark the order as paid then. The customer paid the amount shown in the
+            // wallet (i.e. other user group prices of an existing customer account), so the order is marked as paid.
+            Logger::logMessage('Express order '.$oOrder->oxorder__oxordernr->value.': paid amount '.$oMolliePayment->amount->value.' differs from order total '.$oOrder->oxorder__oxtotalordersum->value);
+            if ($oMolliePayment->isPaid() === true && $oOrder->mollieIsPaid() === false) {
+                $oOrder->mollieMarkAsPaid();
+            }
+            $blProblem = true;
+        }
+        if ($this->isPaymentAllowed($sPaymentId, $sShippingSetId, $oBasket, $oBasketUser) === false) {
+            // The wallet offers the delivery sets of all express payment methods, the payment method chosen in the
+            // wallet may not be assigned to the chosen delivery set, the user groups or the country
+            Logger::logMessage('Express order '.$oOrder->oxorder__oxordernr->value.': payment method '.$sPaymentId.' is not allowed for delivery set '.$sShippingSetId.' and this customer');
+            $blProblem = true;
+        }
+        if ($blProblem === true) {
+            $oOrder->mollieSetFolder('ORDERFOLDER_PROBLEMS');
+        }
+
         return $oOrder;
+    }
+
+    /**
+     * Returns if the order user is a customer account with password the customer was not logged in with
+     * (the account was found by the email address from the wallet)
+     *
+     * @param  ExpressSession $oExpressSession
+     * @param  User $oOrderUser
+     * @return bool
+     */
+    protected function isAccountOfOtherCustomer(ExpressSession $oExpressSession, User $oOrderUser)
+    {
+        if ($oExpressSession->mollieexpresssession__oxuserid->value === $oOrderUser->getId()) {
+            return false;
+        }
+        return !empty($oOrderUser->oxuser__oxpassword->value);
+    }
+
+    /**
+     * Returns if the payment method is allowed for the delivery set, the user groups and the country of the user,
+     * like in the payment list of the regular checkout
+     *
+     * @param  string      $sPaymentId
+     * @param  string|null $sShippingSetId
+     * @param  \OxidEsales\Eshop\Application\Model\Basket $oBasket
+     * @param  User        $oUser
+     * @return bool
+     */
+    protected function isPaymentAllowed($sPaymentId, $sShippingSetId, $oBasket, User $oUser)
+    {
+        if ($sShippingSetId === null) { // no delivery set chosen in the wallet (without the Mollie beta features)
+            return true;
+        }
+
+        $oPaymentList = oxNew(PaymentList::class);
+        $aPayments = $oPaymentList->getPaymentList($sShippingSetId, $oBasket->getPrice()->getBruttoPrice(), $oUser);
+        return isset($aPayments[$sPaymentId]);
     }
 
     /**

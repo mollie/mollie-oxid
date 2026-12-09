@@ -26,7 +26,23 @@ class ThankYouController extends ThankYouController_parent
             $oBasket = unserialize($sBasketToRestore);
             if ($oBasket instanceof Basket) {
                 $oSession->setBasket($oBasket);
+                $this->mollieRestoreSavedBasket($oBasket);
             }
+        }
+    }
+
+    /**
+     * The thankyou page deleted the saved basket of the user and the stock reservations of the basket as well.
+     * Calculating the basket with forced update saves it again, the reservations are made again.
+     *
+     * @param  Basket $oBasket
+     * @return void
+     */
+    protected function mollieRestoreSavedBasket(Basket $oBasket)
+    {
+        $oBasket->calculateBasket(true);
+        if (Registry::getConfig()->getConfigParam('blPsBasketReservationEnabled')) {
+            Registry::getSession()->getBasketReservations()->reserveBasket($oBasket);
         }
     }
 }

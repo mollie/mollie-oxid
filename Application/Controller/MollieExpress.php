@@ -34,6 +34,21 @@ class MollieExpress extends FrontendController
     const SESSION_CACHE_VARIABLE = 'mollieExpressSessions';
 
     /**
+     * At most this number of sessions is created at Mollie for one shop session within NEW_SESSIONS_SECONDS
+     */
+    const MAX_NEW_SESSIONS = 30;
+
+    /**
+     * Time span for MAX_NEW_SESSIONS
+     */
+    const NEW_SESSIONS_SECONDS = 600;
+
+    /**
+     * Session variable for the creation times of the sessions created at Mollie in the current shop session
+     */
+    const NEW_SESSIONS_VARIABLE = 'mollieExpressNewSessions';
+
+    /**
      * Session variable for the basket of the customer, which is restored after the thankyou page (purchase on the details page)
      */
     const SESSION_RESTORE_BASKET_VARIABLE = 'mollieExpressRestoreBasket';
@@ -201,6 +216,49 @@ class MollieExpress extends FrontendController
     }
 
     /**
+     * Returns if the maximum number of sessions created at Mollie for the current shop session is reached
+     *
+     * @return bool
+     */
+    protected function isNewSessionLimitReached()
+    {
+        return count($this->getNewSessionTimes()) >= self::MAX_NEW_SESSIONS;
+    }
+
+    /**
+     * Remembers the creation of a session at Mollie in the shop session
+     *
+     * @return void
+     */
+    protected function rememberNewSession()
+    {
+        $aTimes = $this->getNewSessionTimes();
+        $aTimes[] = time();
+        Registry::getSession()->setVariable(self::NEW_SESSIONS_VARIABLE, $aTimes);
+    }
+
+    /**
+     * Returns the creation times of the sessions created at Mollie within the last NEW_SESSIONS_SECONDS
+     *
+     * @return array
+     */
+    protected function getNewSessionTimes()
+    {
+        $aTimes = Registry::getSession()->getVariable(self::NEW_SESSIONS_VARIABLE);
+        if (!is_array($aTimes)) {
+            return [];
+        }
+
+        $aCurrentTimes = [];
+        foreach ($aTimes as $iTime) {
+            if (time() - $iTime <= self::NEW_SESSIONS_SECONDS) {
+                $aCurrentTimes[] = $iTime;
+            }
+        }
+        return $aCurrentTimes;
+    }
+
+    /**
      * Creates the express session in the database and at Mollie
      *
      * @param  Basket $oBasket
@@ -290,9 +348,17 @@ class MollieExpress extends FrontendController
 
         try {
             $sSource = Registry::getRequest()->getRequestEscapedParameter('source');
-            // No session token check here: on the details page of a first visit the shop session is not started yet,
-            // so the token of the page is not valid. The session is started with this POST request and its token is returned.
             if ($this->isPostRequest() === false || Express::getInstance()->isExpressActiveForSource($sSource) === false) {
+                $this->sendJsonResponse($aResponse);
+                return;
+            }
+
+            if ($this->isValidAjaxRequest() === false) {
+                // On a first visit the shop session is started with this request, so the token of the page is not valid.
+                // The token is returned and the browser sends the request again with it. Without a valid token (i.e.
+                // requests without session cookie) nothing is created in the database or at Mollie.
+                $aResponse['retry'] = true;
+                $aResponse['stoken'] = Registry::getSession()->getSessionChallengeToken();
                 $this->sendJsonResponse($aResponse);
                 return;
             }
@@ -303,6 +369,11 @@ class MollieExpress extends FrontendController
                 return;
             }
 
+            $aSnapshot = Express::getInstance()->createSnapshot($oBasket);
+            if (!$this->getUser()) { // the order of a guest is calculated with the user groups of a new guest customer
+                $oBasket = Express::getInstance()->createGuestBasket($aSnapshot);
+            }
+
             $dAmount = Express::getInstance()->getExpressAmount($oBasket);
             $sCurrency = $oBasket->getBasketCurrency()->name;
             $aWallets = Express::getInstance()->getAvailableWallets($dAmount, $sCurrency);
@@ -311,11 +382,15 @@ class MollieExpress extends FrontendController
                 return;
             }
 
-            $aSnapshot = Express::getInstance()->createSnapshot($oBasket);
             $sCacheKey = $this->getSessionCacheKey($aSnapshot, $sSource, $dAmount, $sCurrency);
             $aSession = $this->getReusableSession($sCacheKey);
             if ($aSession === false) {
+                if ($this->isNewSessionLimitReached() === true) {
+                    $this->sendJsonResponse($aResponse);
+                    return;
+                }
                 $aSession = $this->createExpressSession($oBasket, $sSource, $aSnapshot, $dAmount, $sCacheKey);
+                $this->rememberNewSession();
             }
 
             $aResponse = [

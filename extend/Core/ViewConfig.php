@@ -80,7 +80,9 @@ class ViewConfig extends ViewConfig_parent
         if (Express::getInstance()->isExpressActiveForSource($sSource) === false) {
             return false;
         }
-        $aWallets = Express::getInstance()->getAvailableWallets($dAmount, $this->mollieGetCurrentCurrency());
+        // Without a request to Mollie, so the page is not delayed. The buttons are hidden until the session request,
+        // which checks the payment methods of Mollie as well, was successful.
+        $aWallets = Express::getInstance()->getAvailableWallets($dAmount, $this->mollieGetCurrentCurrency(), false);
         return !empty($aWallets);
     }
 

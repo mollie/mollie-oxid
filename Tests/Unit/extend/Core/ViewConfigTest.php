@@ -87,7 +87,7 @@ class ViewConfigTest extends UnitTestCase
     {
         $oExpress = $this->getMockBuilder(\Mollie\Payment\Application\Helper\Express::class)->setMethods(['isExpressActiveForSource', 'getAvailableWallets'])->getMock();
         $oExpress->method('isExpressActiveForSource')->willReturn(true);
-        $oExpress->method('getAvailableWallets')->willReturnOnConsecutiveCalls(['paypal' => 'molliepaypal'], []);
+        $oExpress->method('getAvailableWallets')->with(10, $this->anything(), false)->willReturnOnConsecutiveCalls(['paypal' => 'molliepaypal'], []);
         UtilsObject::setClassInstance(\Mollie\Payment\Application\Helper\Express::class, $oExpress);
         \Mollie\Payment\Application\Helper\Express::destroyInstance();
 

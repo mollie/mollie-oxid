@@ -104,7 +104,7 @@
         this.source = source;
         this.containers = containers;
         this.shopUrl = containers[0].getAttribute('data-shop-url');
-        this.stoken = ''; // session token of the shop is returned by createSession (session may not be started on page load)
+        this.stoken = containers[0].getAttribute('data-stoken') || ''; // createSession returns a new one if the session was started with it
         this.form = source === 'details' ? containers[0].closest('form') : null;
         this.checkout = null;
         this.components = [];
@@ -113,6 +113,7 @@
         this.submittedAt = 0;
         this.refreshTimer = null;
         this.changeTimer = null;
+        this.startCounter = 0; // only the response of the last start is mounted
         this.submitHandler = this.onSubmit.bind(this);
     }
 
@@ -145,10 +146,26 @@
         params.set('cl', 'mollieExpress');
         params.set('fnc', fnc);
         params.set('source', this.source);
-        if (fnc !== 'createSession') {
-            params.set('stoken', this.stoken);
-        }
+        params.set('stoken', this.stoken);
         return params;
+    };
+
+    /**
+     * Sends createSession. On a first visit the shop session is started with this request, the shop returns its token
+     * then and the request is sent again with it.
+     *
+     * @return {Promise<Object>}
+     */
+    ExpressGroup.prototype.requestSession = function () {
+        var self = this;
+        return sendRequest(this.shopUrl, this.getRequestParams('createSession'))
+            .then(function (response) {
+                if (response && response.retry === true && response.stoken && response.stoken !== self.stoken) {
+                    self.stoken = response.stoken;
+                    return sendRequest(self.shopUrl, self.getRequestParams('createSession'));
+                }
+                return response;
+            });
     };
 
     /**
@@ -162,10 +179,14 @@
 
     ExpressGroup.prototype.start = function () {
         var self = this;
+        var startNumber = ++this.startCounter;
         this.productParams = this.getProductParams();
 
-        return Promise.all([sendRequest(this.shopUrl, this.getRequestParams('createSession')), loadMollieJs()])
+        return Promise.all([this.requestSession(), loadMollieJs()])
             .then(function (results) {
+                if (startNumber !== self.startCounter) {
+                    return; // the selection was changed in the meantime, the session of the new start is mounted
+                }
                 var response = results[0];
                 if (!response || response.success !== true) {
                     self.hide();
@@ -174,6 +195,9 @@
                 self.mount(response);
             })
             .catch(function (error) {
+                if (startNumber !== self.startCounter) {
+                    return;
+                }
                 console.warn('Mollie express buttons could not be initialized:', error);
                 self.hide();
             });

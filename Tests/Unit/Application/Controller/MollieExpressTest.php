@@ -49,6 +49,7 @@ class MollieExpressTest extends UnitTestCase
     {
         DatabaseProvider::getDb()->execute('DELETE FROM `'.ExpressSession::$sTableName.'`');
         Registry::getSession()->deleteVariable(MollieExpress::SESSION_CACHE_VARIABLE);
+        Registry::getSession()->deleteVariable(MollieExpress::NEW_SESSIONS_VARIABLE);
         UtilsObject::resetClassInstances();
         Express::destroyInstance();
         PaymentHelper::destroyInstance();
@@ -147,19 +148,20 @@ class MollieExpressTest extends UnitTestCase
      */
     protected function getExpressHelper($aWallets)
     {
-        $oExpress = $this->getMockBuilder(Express::class)->setMethods(['isExpressActiveForSource', 'getExpressAmount', 'getAvailableWallets', 'createSnapshot'])->getMock();
+        $oExpress = $this->getMockBuilder(Express::class)->setMethods(['isExpressActiveForSource', 'getExpressAmount', 'getAvailableWallets', 'createSnapshot', 'createGuestBasket'])->getMock();
         $oExpress->method('isExpressActiveForSource')->willReturn(true);
         $oExpress->method('getExpressAmount')->willReturn(10.00);
         $oExpress->method('getAvailableWallets')->willReturn($aWallets);
         $oExpress->method('createSnapshot')->willReturn(['articles' => [['id' => 'art1', 'amount' => 1]]]);
+        $oExpress->method('createGuestBasket')->willReturn($this->getBasketMock());
         UtilsObject::setClassInstance(Express::class, $oExpress);
         return $oExpress;
     }
 
     /**
-     * @return MollieExpress
+     * @return Basket
      */
-    protected function getController()
+    protected function getBasketMock()
     {
         $oCurrency = new \stdClass();
         $oCurrency->name = 'EUR';
@@ -167,10 +169,19 @@ class MollieExpressTest extends UnitTestCase
         $oBasket = $this->getMockBuilder(Basket::class)->disableOriginalConstructor()->getMock();
         $oBasket->method('getProductsCount')->willReturn(1);
         $oBasket->method('getBasketCurrency')->willReturn($oCurrency);
+        return $oBasket;
+    }
 
-        $oController = $this->getMockBuilder(MollieExpress::class)->setMethods(['getExpressBasket', 'getUser'])->getMock();
-        $oController->method('getExpressBasket')->willReturn($oBasket);
-        $oController->method('getUser')->willReturn(false);
+    /**
+     * @param  \OxidEsales\Eshop\Application\Model\User|false $oUser
+     * @return MollieExpress
+     */
+    protected function getController($oUser = false)
+    {
+        $oController = $this->getMockBuilder(MollieExpress::class)->setMethods(['getExpressBasket', 'getUser', 'isValidAjaxRequest'])->getMock();
+        $oController->method('getExpressBasket')->willReturn($this->getBasketMock());
+        $oController->method('getUser')->willReturn($oUser);
+        $oController->method('isValidAjaxRequest')->willReturn(true);
         return $oController;
     }
 
@@ -246,6 +257,75 @@ class MollieExpressTest extends UnitTestCase
         $this->assertEquals(10.00, $oExpressSession->mollieexpresssession__amount->value);
     }
 
+    public function testCreateSessionWithoutValidToken()
+    {
+        $this->setRequestSource(ExpressSession::SOURCE_BASKET);
+        $this->getExpressHelper(['applepay' => 'mollieapplepay']);
+        $this->mockSessionRequest($this->never());
+
+        $oController = $this->getMockBuilder(MollieExpress::class)->setMethods(['getExpressBasket', 'isValidAjaxRequest'])->getMock();
+        $oController->method('isValidAjaxRequest')->willReturn(false);
+        $oController->expects($this->never())->method('getExpressBasket');
+        $oController->createSession();
+
+        $aResponse = $this->getResponse();
+        $this->assertFalse($aResponse['success']);
+        $this->assertTrue($aResponse['retry']);
+        $this->assertEquals(Registry::getSession()->getSessionChallengeToken(), $aResponse['stoken']);
+    }
+
+    public function testCreateSessionLimitReached()
+    {
+        $this->setRequestSource(ExpressSession::SOURCE_BASKET);
+        $this->getExpressHelper(['applepay' => 'mollieapplepay']);
+        $this->mockSessionRequest($this->never());
+        Registry::getSession()->setVariable(MollieExpress::NEW_SESSIONS_VARIABLE, array_fill(0, MollieExpress::MAX_NEW_SESSIONS, time()));
+
+        $this->getController()->createSession();
+
+        $this->assertEquals(['success' => false], $this->getResponse());
+    }
+
+    public function testCreateSessionOldSessionsDoNotCount()
+    {
+        $this->setRequestSource(ExpressSession::SOURCE_BASKET);
+        $this->getExpressHelper(['applepay' => 'mollieapplepay']);
+        $this->mockSessionRequest($this->once());
+        $iOldTime = time() - MollieExpress::NEW_SESSIONS_SECONDS - 1;
+        Registry::getSession()->setVariable(MollieExpress::NEW_SESSIONS_VARIABLE, array_fill(0, MollieExpress::MAX_NEW_SESSIONS, $iOldTime));
+
+        $this->getController()->createSession();
+
+        $this->assertTrue($this->getResponse()['success']);
+        $this->assertCount(1, Registry::getSession()->getVariable(MollieExpress::NEW_SESSIONS_VARIABLE));
+    }
+
+    public function testCreateSessionGuestBasket()
+    {
+        $this->setRequestSource(ExpressSession::SOURCE_BASKET);
+        $oExpress = $this->getExpressHelper(['applepay' => 'mollieapplepay']);
+        $oExpress->expects($this->once())->method('createGuestBasket')->with(['articles' => [['id' => 'art1', 'amount' => 1]]]);
+        $this->mockSessionRequest($this->once());
+
+        $this->getController()->createSession();
+
+        $this->assertTrue($this->getResponse()['success']);
+    }
+
+    public function testCreateSessionLoggedInUserWithoutGuestBasket()
+    {
+        $this->setRequestSource(ExpressSession::SOURCE_BASKET);
+        $oExpress = $this->getExpressHelper(['applepay' => 'mollieapplepay']);
+        $oExpress->expects($this->never())->method('createGuestBasket');
+        $this->mockSessionRequest($this->once());
+
+        $oUser = $this->getMockBuilder(\OxidEsales\Eshop\Application\Model\User::class)->disableOriginalConstructor()->getMock();
+        $oUser->method('getId')->willReturn('user1');
+        $this->getController($oUser)->createSession();
+
+        $this->assertTrue($this->getResponse()['success']);
+    }
+
     public function testCreateSessionReusesOpenSession()
     {
         $this->setRequestSource(ExpressSession::SOURCE_BASKET);
@@ -284,7 +364,8 @@ class MollieExpressTest extends UnitTestCase
         $this->setRequestSource(ExpressSession::SOURCE_DETAILS);
         $this->getExpressHelper(['applepay' => 'mollieapplepay']);
 
-        $oController = $this->getMockBuilder(MollieExpress::class)->setMethods(['getExpressBasket'])->getMock();
+        $oController = $this->getMockBuilder(MollieExpress::class)->setMethods(['getExpressBasket', 'isValidAjaxRequest'])->getMock();
+        $oController->method('isValidAjaxRequest')->willReturn(true);
         $oController->method('getExpressBasket')->willThrowException(new OutOfStockException('ERROR_MESSAGE_OUTOFSTOCK_OUTOFSTOCK'));
         $oController->createSession();
 

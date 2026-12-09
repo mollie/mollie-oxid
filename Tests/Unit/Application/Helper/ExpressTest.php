@@ -204,6 +204,23 @@ class ExpressTest extends UnitTestCase
         }
     }
 
+    public function testGetAvailableWalletsWithoutMollieCheck()
+    {
+        $oApplePay = $this->getMockBuilder(ApplePay::class)->setMethods(['isExpressButtonActive'])->getMock();
+        $oApplePay->method('isExpressButtonActive')->willReturn(true);
+
+        $oPaymentHelper = $this->getMockBuilder(Payment::class)->disableOriginalConstructor()->setMethods(['getMollieMode', 'getMolliePaymentModel', 'getMolliePaymentInfo'])->getMock();
+        $oPaymentHelper->method('getMollieMode')->willReturn('live');
+        $oPaymentHelper->expects($this->never())->method('getMolliePaymentInfo');
+        $oPaymentHelper->method('getMolliePaymentModel')->willReturn($oApplePay);
+        UtilsObject::setClassInstance(Payment::class, $oPaymentHelper);
+        UtilsObject::setClassInstance(\OxidEsales\Eshop\Application\Model\Payment::class, $this->getActivePaymentMock());
+
+        $oExpress = new Express();
+
+        $this->assertNotEmpty($oExpress->getAvailableWallets(10, 'EUR', false));
+    }
+
     public function testGetAvailableWalletsFailedRequestIsNotCached()
     {
         $oApplePay = $this->getMockBuilder(ApplePay::class)->setMethods(['isExpressButtonActive'])->getMock();
@@ -336,7 +353,7 @@ class ExpressTest extends UnitTestCase
             'articles' => [
                 ['id' => 'art1', 'amount' => 2, 'sel' => [0 => '1'], 'persparam' => ['details' => 'Text'], 'wrapping' => 'wrap1'],
             ],
-            'vouchers' => ['SAVE10'],
+            'vouchers' => ['voucherid'],
             'card' => ['id' => 'card1', 'message' => 'Happy birthday'],
         ];
         $this->assertEquals($aExpected, $oExpress->createSnapshot($oBasket));
@@ -471,7 +488,8 @@ class ExpressTest extends UnitTestCase
             ['art1', 2, [0 => '1'], ['details' => 'Text']],
             ['art2', 1, null, null]
         )->willReturn($oBasketItem);
-        $oBasket->expects($this->once())->method('addVoucher')->with('SAVE10');
+        $oBasket->expects($this->once())->method('setSkipVouchersChecking')->with(true);
+        $oBasket->expects($this->once())->method('addVoucher')->with('voucherid');
         $oBasket->expects($this->once())->method('setCardId')->with('card1');
         $oBasket->expects($this->once())->method('setCardMessage')->with('Happy birthday');
         $oBasket->expects($this->once())->method('calculateBasket')->with(true);
@@ -483,7 +501,7 @@ class ExpressTest extends UnitTestCase
                 ['id' => 'art1', 'amount' => 2, 'sel' => [0 => '1'], 'persparam' => ['details' => 'Text'], 'wrapping' => 'wrap1'],
                 ['id' => 'art2', 'amount' => 1, 'sel' => null, 'persparam' => null, 'wrapping' => null],
             ],
-            'vouchers' => ['SAVE10'],
+            'vouchers' => ['voucherid'],
             'card' => ['id' => 'card1', 'message' => 'Happy birthday'],
         ]);
 
