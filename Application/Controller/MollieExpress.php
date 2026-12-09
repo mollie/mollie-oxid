@@ -1,0 +1,591 @@
+<?php
+
+namespace Mollie\Payment\Application\Controller;
+
+use Mollie\Payment\Application\Helper\Express;
+use Mollie\Payment\Application\Helper\Logger;
+use Mollie\Payment\Application\Helper\Payment;
+use Mollie\Payment\Application\Model\ExpressSession;
+use Mollie\Payment\Application\Model\Request\ExpressSession as ExpressSessionRequest;
+use Mollie\Payment\Application\Model\RequestLog;
+use OxidEsales\Eshop\Application\Controller\FrontendController;
+use OxidEsales\Eshop\Application\Model\Basket;
+use OxidEsales\Eshop\Application\Model\Order;
+use OxidEsales\Eshop\Core\Exception\ArticleInputException;
+use OxidEsales\Eshop\Core\Exception\NoArticleException;
+use OxidEsales\Eshop\Core\Exception\OutOfStockException;
+use OxidEsales\Eshop\Core\Field;
+use OxidEsales\Eshop\Core\Registry;
+use OxidEsales\Eshop\Core\UtilsObject;
+
+/**
+ * Controller for the Mollie express component (Apple Pay, Google Pay and PayPal buttons on basket and details page)
+ */
+class MollieExpress extends FrontendController
+{
+    /**
+     * A created session is reused for the same basket within this time
+     */
+    const SESSION_REUSE_SECONDS = 600;
+
+    /**
+     * Session variable for the sessions created in the current shop session
+     */
+    const SESSION_CACHE_VARIABLE = 'mollieExpressSessions';
+
+    /**
+     * Session variable for the basket of the customer, which is restored after the thankyou page (purchase on the details page)
+     */
+    const SESSION_RESTORE_BASKET_VARIABLE = 'mollieExpressRestoreBasket';
+
+    /**
+     * Seconds the return waits for the order, which is usually created by the webhook right before the return
+     */
+    const RETURN_WAIT_SECONDS = 10;
+
+    /**
+     * Sends the JSON response and ends the request
+     *
+     * @param  array $aResponse
+     * @return void
+     */
+    protected function sendJsonResponse($aResponse)
+    {
+        Registry::getUtils()->setHeader('Content-Type: application/json; charset=UTF-8');
+        Registry::getUtils()->showMessageAndExit(json_encode($aResponse));
+    }
+
+    /**
+     * Returns if the request is a POST request
+     *
+     * @return bool
+     */
+    protected function isPostRequest()
+    {
+        return isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'POST';
+    }
+
+    /**
+     * Returns if the request is a POST request with a valid session token
+     *
+     * @return bool
+     */
+    protected function isValidAjaxRequest()
+    {
+        if ($this->isPostRequest() === false) {
+            return false;
+        }
+        return (bool)Registry::getSession()->checkSessionChallenge();
+    }
+
+    /**
+     * Returns the hash of the current shop session id
+     *
+     * @return string
+     */
+    protected function getShopSessionHash()
+    {
+        return hash('sha256', (string)Registry::getSession()->getId());
+    }
+
+    /**
+     * Returns the basket for the express session
+     * Basket page: basket of the shop session
+     * Details page: temporary basket with the product only, the basket of the shop session is not changed
+     *
+     * @param  string $sSource
+     * @return Basket
+     */
+    protected function getExpressBasket($sSource)
+    {
+        if ($sSource === ExpressSession::SOURCE_BASKET) {
+            $oBasket = Registry::getSession()->getBasket();
+            $oBasket->calculateBasket(true);
+            return $oBasket;
+        }
+
+        $oRequest = Registry::getRequest();
+        $sProductId = $oRequest->getRequestEscapedParameter('aid');
+        if (empty($sProductId) || !is_string($sProductId)) {
+            throw new NoArticleException('ERROR_MESSAGE_ARTICLE_ARTICLE_NOT_BUYABLE');
+        }
+
+        $dAmount = $oRequest->getRequestEscapedParameter('am');
+        if (empty($dAmount)) {
+            $dAmount = 1;
+        }
+        $aSel = $oRequest->getRequestEscapedParameter('sel');
+        $aPersParam = $oRequest->getRequestEscapedParameter('persparam');
+
+        $oBasket = oxNew(Basket::class);
+        $oBasket->enableSaveToDataBase(false); // must not overwrite the saved basket of a logged in user
+        $oUser = $this->getUser();
+        if ($oUser) {
+            $oBasket->setBasketUser($oUser);
+        }
+        $oBasket->addToBasket($sProductId, $dAmount, is_array($aSel) ? $aSel : null, is_array($aPersParam) ? $aPersParam : null);
+        Registry::getSession()->deleteVariable('blAddedNewItem');
+        $oBasket->calculateBasket(true);
+
+        return $oBasket;
+    }
+
+    /**
+     * Returns the key for reusing a session: same basket, page, amount, currency and user
+     *
+     * @param  array  $aSnapshot
+     * @param  string $sSource
+     * @param  double $dAmount
+     * @param  string $sCurrency
+     * @return string
+     */
+    protected function getSessionCacheKey($aSnapshot, $sSource, $dAmount, $sCurrency)
+    {
+        $oUser = $this->getUser();
+        return hash('sha256', json_encode([$aSnapshot, $sSource, $dAmount, $sCurrency, $oUser ? $oUser->getId() : '']));
+    }
+
+    /**
+     * Returns a still usable session of the current shop session for the same basket
+     *
+     * @param  string $sCacheKey
+     * @return array|false
+     */
+    protected function getReusableSession($sCacheKey)
+    {
+        $aSessions = Registry::getSession()->getVariable(self::SESSION_CACHE_VARIABLE);
+        if (!is_array($aSessions) || !isset($aSessions[$sCacheKey])) {
+            return false;
+        }
+
+        $aSession = $aSessions[$sCacheKey];
+        if (time() - $aSession['time'] > self::SESSION_REUSE_SECONDS) {
+            return false;
+        }
+
+        $oExpressSession = oxNew(ExpressSession::class);
+        if ($oExpressSession->load($aSession['id']) === false || $oExpressSession->getStatus() !== ExpressSession::STATUS_OPEN) {
+            return false;
+        }
+        return $aSession;
+    }
+
+    /**
+     * Remembers the created session in the shop session
+     * Old entries are removed
+     *
+     * @param  string $sCacheKey
+     * @param  ExpressSession $oExpressSession
+     * @param  string $sClientAccessToken
+     * @return void
+     */
+    protected function rememberSession($sCacheKey, ExpressSession $oExpressSession, $sClientAccessToken)
+    {
+        $aSessions = Registry::getSession()->getVariable(self::SESSION_CACHE_VARIABLE);
+        if (!is_array($aSessions)) {
+            $aSessions = [];
+        }
+
+        foreach ($aSessions as $sHash => $aSession) {
+            if (time() - $aSession['time'] > self::SESSION_REUSE_SECONDS) {
+                unset($aSessions[$sHash]);
+            }
+        }
+
+        $aSessions[$sCacheKey] = [
+            'id' => $oExpressSession->getId(),
+            'token' => $sClientAccessToken,
+            'time' => time(),
+        ];
+        Registry::getSession()->setVariable(self::SESSION_CACHE_VARIABLE, $aSessions);
+    }
+
+    /**
+     * Creates the express session in the database and at Mollie
+     *
+     * @param  Basket $oBasket
+     * @param  string $sSource
+     * @param  array  $aSnapshot
+     * @param  double $dAmount
+     * @param  string $sCacheKey
+     * @return array with keys id and token
+     */
+    protected function createExpressSession(Basket $oBasket, $sSource, $aSnapshot, $dAmount, $sCacheKey)
+    {
+        $oUser = $this->getUser();
+
+        $oExpressSession = oxNew(ExpressSession::class);
+        $oExpressSession->setId(UtilsObject::getInstance()->generateUId());
+        $oExpressSession->mollieexpresssession__oxshopid = new Field(Registry::getConfig()->getShopId());
+        $oExpressSession->mollieexpresssession__reference = new Field($oExpressSession->generateReference());
+        $oExpressSession->mollieexpresssession__oxsessionhash = new Field($this->getShopSessionHash());
+        $oExpressSession->mollieexpresssession__oxuserid = new Field($oUser ? $oUser->getId() : '');
+        $oExpressSession->mollieexpresssession__oxlang = new Field(Registry::getLang()->getBaseLanguage());
+        $oExpressSession->mollieexpresssession__oxcurrency = new Field($oBasket->getBasketCurrency()->name);
+        $oExpressSession->mollieexpresssession__source = new Field($sSource);
+        $oExpressSession->setSnapshot($aSnapshot);
+        $oExpressSession->mollieexpresssession__amount = new Field($dAmount);
+        $oExpressSession->mollieexpresssession__status = new Field(ExpressSession::STATUS_NEW);
+        $oExpressSession->mollieexpresssession__errormessage = new Field('');
+        $oExpressSession->mollieexpresssession__createdat = new Field(date('Y-m-d H:i:s'));
+        $oExpressSession->save();
+
+        try {
+            $oRequest = oxNew(ExpressSessionRequest::class);
+            $oMollieSession = $oRequest->createSession($oBasket, $oExpressSession, $dAmount);
+        } catch (\Exception $oExc) {
+            $oExpressSession->updateStatus(ExpressSession::STATUS_FAILED, $oExc->getMessage());
+            throw $oExc;
+        }
+
+        $oExpressSession->mollieexpresssession__molliesessionid = new Field($oMollieSession->id);
+        $oExpressSession->mollieexpresssession__status = new Field(ExpressSession::STATUS_OPEN);
+        $oExpressSession->save();
+
+        $this->rememberSession($sCacheKey, $oExpressSession, $oMollieSession->clientAccessToken);
+
+        return [
+            'id' => $oExpressSession->getId(),
+            'token' => $oMollieSession->clientAccessToken,
+        ];
+    }
+
+    /**
+     * Returns the locale for mollie.js in the format "de-DE"
+     *
+     * @return string
+     */
+    protected function getJsLocale()
+    {
+        return str_replace('_', '-', Payment::getInstance()->getLocale());
+    }
+
+    /**
+     * Returns the error message for the response
+     * Article related messages of the shop are translated, all other errors are written to the log and a general message is returned
+     *
+     * @param  \Exception $oExc
+     * @return string
+     */
+    protected function getErrorMessage(\Exception $oExc)
+    {
+        if ($oExc instanceof OutOfStockException || $oExc instanceof ArticleInputException || $oExc instanceof NoArticleException) {
+            return Registry::getLang()->translateString($oExc->getMessage());
+        }
+
+        Logger::logMessage('Express: '.get_class($oExc).': '.$oExc->getMessage());
+        return Registry::getLang()->translateString('MOLLIE_ERROR_SOMETHING_WENT_WRONG');
+    }
+
+    /**
+     * Ajax controller function: creates a Mollie checkout session for the express component
+     * Request parameters: source (basket|details), for details also aid, am, sel, persparam
+     * Response: success, id and stoken (for validateSubmit), clientAccessToken, locale, wallets (wallet codes that may be shown)
+     *
+     * @return void
+     */
+    public function createSession()
+    {
+        $aResponse = ['success' => false];
+
+        try {
+            $sSource = Registry::getRequest()->getRequestEscapedParameter('source');
+            // No session token check here: on the details page of a first visit the shop session is not started yet,
+            // so the token of the page is not valid. The session is started with this POST request and its token is returned.
+            if ($this->isPostRequest() === false || Express::getInstance()->isExpressActiveForSource($sSource) === false) {
+                $this->sendJsonResponse($aResponse);
+                return;
+            }
+
+            $oBasket = $this->getExpressBasket($sSource);
+            if ($oBasket->getProductsCount() == 0) {
+                $this->sendJsonResponse($aResponse);
+                return;
+            }
+
+            $dAmount = Express::getInstance()->getExpressAmount($oBasket);
+            $sCurrency = $oBasket->getBasketCurrency()->name;
+            $aWallets = Express::getInstance()->getAvailableWallets($dAmount, $sCurrency);
+            if (empty($aWallets)) {
+                $this->sendJsonResponse($aResponse);
+                return;
+            }
+
+            $aSnapshot = Express::getInstance()->createSnapshot($oBasket);
+            $sCacheKey = $this->getSessionCacheKey($aSnapshot, $sSource, $dAmount, $sCurrency);
+            $aSession = $this->getReusableSession($sCacheKey);
+            if ($aSession === false) {
+                $aSession = $this->createExpressSession($oBasket, $sSource, $aSnapshot, $dAmount, $sCacheKey);
+            }
+
+            $aResponse = [
+                'success' => true,
+                'id' => $aSession['id'],
+                'stoken' => Registry::getSession()->getSessionChallengeToken(),
+                'clientAccessToken' => $aSession['token'],
+                'locale' => $this->getJsLocale(),
+                'wallets' => array_keys($aWallets),
+            ];
+        } catch (\Exception $oExc) {
+            $aResponse['message'] = $this->getErrorMessage($oExc);
+        }
+
+        $this->sendJsonResponse($aResponse);
+    }
+
+    /**
+     * Ajax controller function: called by the submit event of the express component before the wallet payment starts
+     * Checks if the order can still be placed (basket unchanged, articles buyable and in stock)
+     * Request parameters: id (from createSession)
+     * Response: success, message
+     *
+     * @return void
+     */
+    public function validateSubmit()
+    {
+        $aResponse = ['success' => false];
+
+        try {
+            if ($this->isValidAjaxRequest() === false) {
+                $this->sendJsonResponse($aResponse);
+                return;
+            }
+
+            $sId = Registry::getRequest()->getRequestEscapedParameter('id');
+            $oExpressSession = oxNew(ExpressSession::class);
+            if (empty($sId) || !is_string($sId) || $oExpressSession->load($sId) === false
+                || hash_equals($oExpressSession->mollieexpresssession__oxsessionhash->value, $this->getShopSessionHash()) === false
+                || $oExpressSession->getStatus() !== ExpressSession::STATUS_OPEN
+            ) {
+                $aResponse['message'] = Registry::getLang()->translateString('MOLLIE_EXPRESS_SESSION_EXPIRED');
+                $this->sendJsonResponse($aResponse);
+                return;
+            }
+
+            $sErrorMessage = Express::getInstance()->getSnapshotErrorMessage($oExpressSession);
+            if ($sErrorMessage !== '') {
+                $aResponse['message'] = $sErrorMessage;
+                $this->sendJsonResponse($aResponse);
+                return;
+            }
+
+            $aResponse['success'] = true;
+        } catch (\Exception $oExc) {
+            $aResponse['message'] = $this->getErrorMessage($oExc);
+        }
+
+        $this->sendJsonResponse($aResponse);
+    }
+
+    /**
+     * Returns the raw body of the request
+     *
+     * @return string
+     */
+    protected function getRequestBody()
+    {
+        return (string)file_get_contents('php://input');
+    }
+
+    /**
+     * Sets the HTTP status code of the response
+     *
+     * @param  int $iStatusCode
+     * @return void
+     */
+    protected function setResponseCode($iStatusCode)
+    {
+        http_response_code($iStatusCode);
+    }
+
+    /**
+     * Returns an error response in the problem format Mollie expects from the shipping callback
+     *
+     * @param  int    $iStatusCode
+     * @param  string $sType
+     * @param  string $sDetail
+     * @return array
+     */
+    protected function getProblemResponse($iStatusCode, $sType, $sDetail)
+    {
+        return [
+            'type' => 'https://docs.mollie.com/reference/errors/'.$sType,
+            'status' => $iStatusCode,
+            'detail' => $sDetail,
+        ];
+    }
+
+    /**
+     * Writes the callback to the API log of the module
+     *
+     * @param  array  $aRequest
+     * @param  array  $aResponse
+     * @param  int    $iStatusCode
+     * @param  string $sShopId
+     * @return void
+     */
+    protected function logShippingCallback($aRequest, $aResponse, $iStatusCode, $sShopId)
+    {
+        $oResponse = (object)$aResponse;
+        $oResponse->resource = 'shipping-callback';
+        $oResponse->status = (string)$iStatusCode;
+
+        $oRequestLog = oxNew(RequestLog::class);
+        $oRequestLog->logRequest($aRequest, $oResponse, '', $sShopId);
+    }
+
+    /**
+     * Shipping callback, called by Mollie whenever the customer selects or changes the shipping address in the wallet
+     * Request body (JSON): event, sessionId, shippingAddress (postalCode, city, region, country)
+     * Response: options with the Oxid delivery sets and their costs or HTTP 422 if the address can not be delivered
+     *
+     * @return void
+     */
+    public function shippingCallback()
+    {
+        $aRequest = json_decode($this->getRequestBody(), true);
+        if (!is_array($aRequest)) {
+            $aRequest = [];
+        }
+
+        $sReference = Registry::getRequest()->getRequestEscapedParameter('ref');
+        $oExpressSession = oxNew(ExpressSession::class);
+        if (empty($aRequest['sessionId']) || $oExpressSession->loadByReference($sReference) === false
+            || $oExpressSession->getMollieSessionId() !== $aRequest['sessionId']
+            || $oExpressSession->getStatus() !== ExpressSession::STATUS_OPEN
+        ) {
+            $this->setResponseCode(404);
+            $this->sendJsonResponse($this->getProblemResponse(404, 'not-found', 'Unknown session'));
+            return;
+        }
+
+        $aAddress = [];
+        if (isset($aRequest['shippingAddress']) && is_array($aRequest['shippingAddress'])) {
+            $aAddress = $aRequest['shippingAddress'];
+        }
+
+        $iStatusCode = 200;
+        try {
+            Express::getInstance()->setShopContext($oExpressSession);
+            if (Express::getInstance()->getArticleErrorMessage($oExpressSession) !== '') {
+                // Mollie calls this before the submit event, so the wallet can only show that there is no delivery.
+                // The customer gets the message of the shop when the wallet is closed (see mollie-express.js).
+                $iStatusCode = 422;
+                $aResponse = $this->getProblemResponse($iStatusCode, 'unsupported-address', 'Articles are not available anymore');
+            } else {
+                $aOptions = Express::getInstance()->getShippingOptions($oExpressSession, $aAddress);
+                if (empty($aOptions)) {
+                    $iStatusCode = 422;
+                    $aResponse = $this->getProblemResponse($iStatusCode, 'unsupported-country', 'No delivery method available for this address');
+                } else {
+                    $aResponse = ['options' => $aOptions];
+                }
+            }
+        } catch (\Exception $oExc) {
+            Logger::logMessage('Express shipping callback: '.get_class($oExc).': '.$oExc->getMessage());
+            $iStatusCode = 500;
+            $aResponse = $this->getProblemResponse($iStatusCode, 'internal-error', 'Delivery methods could not be determined');
+        }
+
+        $this->logShippingCallback($aRequest, $aResponse, $iStatusCode, $oExpressSession->mollieexpresssession__oxshopid->value);
+
+        $this->setResponseCode($iStatusCode);
+        $this->sendJsonResponse($aResponse);
+    }
+
+    /**
+     * Redirects to the basket page and shows the given message there
+     *
+     * @param  string $sLangIdent
+     * @return void
+     */
+    protected function redirectToBasketWithMessage($sLangIdent)
+    {
+        Registry::getUtilsView()->addErrorToDisplay($sLangIdent);
+        Registry::getUtils()->redirect(Registry::getConfig()->getShopHomeUrl().'cl=basket', false);
+    }
+
+    /**
+     * Waits a second, extracted for unit tests
+     *
+     * @return void
+     */
+    protected function waitASecond()
+    {
+        sleep(1);
+    }
+
+    /**
+     * Waits until the order of the express session is created (or the creation failed)
+     * The session has no payment id (Sessions API), so the order is created by the webhook. The webhook usually arrives
+     * right before the customer returns. Returns the last status of the express session.
+     *
+     * @param  ExpressSession $oExpressSession
+     * @return string
+     */
+    protected function waitForOrder(ExpressSession $oExpressSession)
+    {
+        for ($i = 0; $i <= self::RETURN_WAIT_SECONDS; $i++) {
+            if ($i > 0) {
+                $this->waitASecond();
+            }
+            $oExpressSession->load($oExpressSession->getId());
+            $sStatus = $oExpressSession->getStatus();
+            if ($sStatus === ExpressSession::STATUS_COMPLETED || $sStatus === ExpressSession::STATUS_FAILED) {
+                return $sStatus;
+            }
+        }
+        return $oExpressSession->getStatus();
+    }
+
+    /**
+     * Prepares the session for the thankyou page of the Oxid core
+     *
+     * @param  ExpressSession $oExpressSession
+     * @param  Order $oOrder
+     * @return void
+     */
+    protected function prepareThankyouPage(ExpressSession $oExpressSession, Order $oOrder)
+    {
+        $oSession = Registry::getSession();
+        if ($oExpressSession->mollieexpresssession__source->value === ExpressSession::SOURCE_DETAILS) {
+            // The thankyou page empties the basket, but the customer only bought the article of the details page
+            $oSession->setVariable(self::SESSION_RESTORE_BASKET_VARIABLE, serialize($oSession->getBasket()));
+        }
+        $oOrder->mollieSetOrderBasketToSession(); // sets basket, sess_challenge and paymentid for the thankyou page
+    }
+
+    /**
+     * Return URL of the express session (redirectUrl), called after the payment in the wallet
+     * Shows the thankyou page when the order was created
+     *
+     * @return void
+     */
+    public function handleReturn()
+    {
+        $oExpressSession = oxNew(ExpressSession::class);
+        $sReference = (string)Registry::getRequest()->getRequestEscapedParameter('ref');
+        if ($sReference === '' || $oExpressSession->loadByReference($sReference) === false
+            || hash_equals($oExpressSession->mollieexpresssession__oxsessionhash->value, $this->getShopSessionHash()) === false) {
+            // Unknown session or other browser: the order is created anyway by the webhook, the details are only shown in the same shop session
+            $this->redirectToBasketWithMessage('MOLLIE_EXPRESS_ORDER_PENDING');
+            return;
+        }
+
+        $sStatus = $this->waitForOrder($oExpressSession);
+        if ($sStatus === ExpressSession::STATUS_COMPLETED) {
+            $oOrder = oxNew(Order::class);
+            if ($oOrder->load($oExpressSession->mollieexpresssession__oxorderid->value) === true) {
+                $this->prepareThankyouPage($oExpressSession, $oOrder);
+                Registry::getUtils()->redirect(Registry::getConfig()->getShopHomeUrl().'cl=thankyou', false);
+                return;
+            }
+        }
+
+        if ($sStatus === ExpressSession::STATUS_FAILED) {
+            $this->redirectToBasketWithMessage('MOLLIE_EXPRESS_ORDER_FAILED');
+            return;
+        }
+        $this->redirectToBasketWithMessage('MOLLIE_EXPRESS_ORDER_PENDING');
+    }
+}

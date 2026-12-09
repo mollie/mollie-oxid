@@ -32,17 +32,6 @@ class OrderTest extends UnitTestCase
         $this->assertTrue(is_numeric($oOrder->oxorder__oxordernr->value));
     }
 
-    public function testMollieSetApplePayButtonMode()
-    {
-        $oOrder = new \Mollie\Payment\extend\Application\Model\Order();
-
-        $this->assertFalse($oOrder->mollieIsApplePayButtonMode());
-
-        $oOrder->mollieSetApplePayButtonMode(true);
-
-        $this->assertTrue($oOrder->mollieIsApplePayButtonMode());
-    }
-
     public function testMollieGetPaymentModel()
     {
         $oOrder = new \Mollie\Payment\extend\Application\Model\Order();
@@ -494,50 +483,6 @@ class OrderTest extends UnitTestCase
         $this->assertEquals($return, Order::ORDER_STATE_INVALIDPAYMENT);
     }
 
-    public function testSetUser()
-    {
-        $expected = "test";
-
-        $aContactInfo = [
-            'emailAddress' => $expected,
-            'givenName' => $expected,
-            'familyName' => $expected,
-            'locality' => $expected,
-            'countryCode' => $expected,
-            'postalCode' => $expected,
-            'administrativeArea' => $expected,
-            'addressLines' => ['Teststr. 14'],
-        ];
-
-        $oRequest = $this->getMockBuilder(Request::class)->disableOriginalConstructor()->getMock();
-        $oRequest->method('getRequestEscapedParameter')->willReturnCallback(function ($sName) use ($aContactInfo) {
-            return in_array($sName, ['billingContact', 'shippingContact']) ? $aContactInfo : null;
-        });
-
-        Registry::set(Request::class, $oRequest);
-
-        $oUser = $this->getMockBuilder(User::class)->disableOriginalConstructor()->getMock();
-        $oUser->method('__get')->willReturn(new Field('test'));
-
-        $oOrder = oxNew($this->getProxyClassName(\Mollie\Payment\extend\Application\Model\Order::class));
-        $oOrder->setNonPublicVar('blMollieIsApplePayButtonMode', true);
-        $oOrder->_setUser($oUser);
-
-        $this->assertEquals($expected, $oOrder->oxorder__oxdelzip->value);
-    }
-
-    public function testSetUserException()
-    {
-        $oUser = $this->getMockBuilder(User::class)->disableOriginalConstructor()->getMock();
-        $oUser->method('__get')->willReturn('test');
-
-        $oOrder = oxNew($this->getProxyClassName(\Mollie\Payment\extend\Application\Model\Order::class));
-        $oOrder->setNonPublicVar('blMollieIsApplePayButtonMode', true);
-
-        $this->expectException(\Exception::class);
-        $oOrder->_setUser($oUser);
-    }
-
     public function testValidateDeliveryAddress()
     {
         $oUser = $this->getMockBuilder(User::class)->disableOriginalConstructor()->getMock();
@@ -548,7 +493,6 @@ class OrderTest extends UnitTestCase
 
         $this->assertEquals(\Mollie\Payment\extend\Application\Model\Order::ORDER_STATE_INVALIDDELADDRESSCHANGED, $result);
 
-        $oOrder->setNonPublicVar('blMollieIsApplePayButtonMode', true);
         $oOrder->setNonPublicVar('blMollieReinitializePaymentMode', true);
 
         $result = $oOrder->validateDeliveryAddress($oUser);
@@ -1111,5 +1055,144 @@ class OrderTest extends UnitTestCase
         $result = $oOrder->mollieGetPaymentTransactionId();
 
         $this->assertEquals($expected, $result);
+    }
+
+    /**
+     * @param  bool $blSeparateShippingAddress
+     * @return \stdClass
+     */
+    protected function getExpressPayment($blSeparateShippingAddress)
+    {
+        $oPayment = new \stdClass();
+        $oPayment->id = 'tr_express123';
+        $oPayment->billingAddress = (object)[
+            'givenName' => 'Max',
+            'familyName' => 'Mustermann',
+            'email' => 'wallet@example.com',
+            'streetAndNumber' => 'Hauptstr. 1',
+            'postalCode' => '12345',
+            'city' => 'Berlin',
+            'country' => 'DE',
+        ];
+        $oPayment->shippingAddress = $oPayment->billingAddress;
+        if ($blSeparateShippingAddress === true) {
+            $oPayment->shippingAddress = (object)[
+                'givenName' => 'Erika',
+                'familyName' => 'Mustermann',
+                'streetAndNumber' => 'Nebenweg 3',
+                'postalCode' => '54321',
+                'city' => 'Hamburg',
+                'country' => 'DE',
+            ];
+        }
+        return $oPayment;
+    }
+
+    public function testMollieSetExpressPayment()
+    {
+        $oOrder = new \Mollie\Payment\extend\Application\Model\Order();
+        $this->assertFalse($oOrder->mollieIsExpressMode());
+
+        $oOrder->mollieSetExpressPayment($this->getExpressPayment(false));
+        $this->assertTrue($oOrder->mollieIsExpressMode());
+    }
+
+    public function testSetUserExpress()
+    {
+        $oUser = oxNew(User::class);
+        $oUser->setId('expressUser');
+        $oUser->oxuser__oxusername = new Field('account@example.com');
+
+        $oOrder = oxNew($this->getProxyClassName(\Mollie\Payment\extend\Application\Model\Order::class));
+        $oOrder->mollieSetExpressPayment($this->getExpressPayment(true));
+        $oOrder->_setUser($oUser);
+
+        $this->assertEquals('expressUser', $oOrder->oxorder__oxuserid->value);
+        $this->assertEquals('account@example.com', $oOrder->oxorder__oxbillemail->value);
+        $this->assertEquals('Max', $oOrder->oxorder__oxbillfname->value);
+        $this->assertEquals('Hauptstr.', $oOrder->oxorder__oxbillstreet->value);
+        $this->assertEquals('1', $oOrder->oxorder__oxbillstreetnr->value);
+        $this->assertEquals('12345', $oOrder->oxorder__oxbillzip->value);
+        $this->assertEquals('a7c40f631fc920687.20179984', $oOrder->oxorder__oxbillcountryid->value);
+        $this->assertEquals('Erika', $oOrder->oxorder__oxdelfname->value);
+        $this->assertEquals('Nebenweg', $oOrder->oxorder__oxdelstreet->value);
+        $this->assertEquals('Hamburg', $oOrder->oxorder__oxdelcity->value);
+    }
+
+    public function testSetUserExpressSameAddresses()
+    {
+        $oUser = oxNew(User::class);
+        $oUser->setId('expressUser');
+        $oUser->oxuser__oxusername = new Field('wallet@example.com');
+
+        $oOrder = oxNew($this->getProxyClassName(\Mollie\Payment\extend\Application\Model\Order::class));
+        $oOrder->mollieSetExpressPayment($this->getExpressPayment(false));
+        $oOrder->_setUser($oUser);
+
+        $this->assertEquals('Max', $oOrder->oxorder__oxbillfname->value);
+        $this->assertEmpty($oOrder->oxorder__oxdelfname->value);
+        $this->assertEmpty($oOrder->oxorder__oxdelstreet->value);
+    }
+
+    public function testSetUserExpressWithoutAddressUsesAccount()
+    {
+        $oPayment = $this->getExpressPayment(false);
+        $oPayment->billingAddress = null;
+        $oPayment->shippingAddress = null;
+
+        $oUser = oxNew(User::class);
+        $oUser->load('oxdefaultadmin');
+
+        $oOrder = oxNew($this->getProxyClassName(\Mollie\Payment\extend\Application\Model\Order::class));
+        $oOrder->mollieSetExpressPayment($oPayment);
+        $oOrder->_setUser($oUser);
+
+        $this->assertEquals('oxdefaultadmin', $oOrder->oxorder__oxuserid->value);
+        $this->assertEquals($oUser->oxuser__oxusername->value, $oOrder->oxorder__oxbillemail->value);
+        $this->assertEquals($oUser->oxuser__oxstreet->value, $oOrder->oxorder__oxbillstreet->value);
+    }
+
+    public function testExecutePaymentExpress()
+    {
+        $oBasket = $this->getMockBuilder(Basket::class)->disableOriginalConstructor()->getMock();
+        $oUserPayment = $this->getMockBuilder(UserPayment::class)->disableOriginalConstructor()->getMock();
+
+        $oOrder = oxNew($this->getProxyClassName(\Mollie\Payment\extend\Application\Model\Order::class));
+        $oOrder->setId('expressTestOrder');
+        $oOrder->mollieSetExpressPayment($this->getExpressPayment(false));
+
+        $this->assertTrue($oOrder->_executePayment($oBasket, $oUserPayment));
+        $this->assertEquals('tr_express123', $oOrder->oxorder__oxtransid->value);
+    }
+
+    public function testValidateOrderExpressIsSkipped()
+    {
+        $oBasket = $this->getMockBuilder(Basket::class)->disableOriginalConstructor()->getMock();
+        $oBasket->expects($this->never())->method('getContents');
+        $oUser = $this->getMockBuilder(User::class)->disableOriginalConstructor()->getMock();
+
+        $oOrder = oxNew(\Mollie\Payment\extend\Application\Model\Order::class);
+        $oOrder->mollieSetExpressPayment($this->getExpressPayment(false));
+
+        $this->assertNull($oOrder->validateOrder($oBasket, $oUser));
+    }
+
+    public function testSetUserExpressPayPalWithoutBillingAddress()
+    {
+        $oPayment = $this->getExpressPayment(true);
+        $oPayment->billingAddress = (object)['email' => 'wallet@example.com'];
+
+        $oUser = oxNew(User::class);
+        $oUser->setId('expressUser');
+        $oUser->oxuser__oxusername = new Field('wallet@example.com');
+
+        $oOrder = oxNew($this->getProxyClassName(\Mollie\Payment\extend\Application\Model\Order::class));
+        $oOrder->mollieSetExpressPayment($oPayment);
+        $oOrder->_setUser($oUser);
+
+        $this->assertEquals('Erika', $oOrder->oxorder__oxbillfname->value);
+        $this->assertEquals('Nebenweg', $oOrder->oxorder__oxbillstreet->value);
+        $this->assertEquals('a7c40f631fc920687.20179984', $oOrder->oxorder__oxbillcountryid->value);
+        $this->assertEmpty($oOrder->oxorder__oxdelfname->value);
     }
 }

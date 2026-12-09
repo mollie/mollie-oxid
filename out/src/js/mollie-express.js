@@ -1,0 +1,414 @@
+/**
+ * Mollie express component (Apple Pay, Google Pay and PayPal buttons) on the basket and the product details page
+ *
+ * Flow: createSession (shop) -> Mollie.Checkout(clientAccessToken) -> express component mounted into each container
+ * -> submit event -> validateSubmit (shop) -> payment in the wallet -> Mollie redirects to the shop
+ */
+(function () {
+    if (window.mollieExpressInit) { // file can be loaded again when a widget is reloaded
+        window.mollieExpressInit();
+        return;
+    }
+
+    var MOLLIE_JS_URL = 'https://js.mollie.com/v2/mollie.js';
+    var WALLETS = ['applepay', 'googlepay', 'paypal'];
+    var REFRESH_AFTER_MS = 12 * 60 * 1000; // a new session is created before the old one expires
+    var SUBMIT_BLOCKS_REFRESH_MS = 5 * 60 * 1000;
+    var DETAILS_CHANGE_DELAY_MS = 600;
+
+    var mollieJsPromise = null;
+    var groupCounter = 0;
+
+    /**
+     * Mollie shows the wallet dialog (i.e. the QR code of Apple Pay) by switching the iframe of the buttons to
+     * position: fixed. The buttons are scaled down with a transform in mollie.css, but a transformed element is the
+     * frame of fixed elements in it, so the dialog would only cover a scaled area next to the buttons.
+     * The container gets a class while the iframe is fixed, the scaling is removed for this time.
+     *
+     * @param {HTMLElement} container
+     * @param {HTMLElement} target element the component is mounted into
+     * @param {Function} onClose called when the wallet dialog was closed
+     */
+    function watchFullScreen(container, target, onClose) {
+        var iframe = target.querySelector('iframe');
+        if (iframe === null || typeof MutationObserver === 'undefined') {
+            return;
+        }
+
+        var isFullScreen = false;
+        var update = function () {
+            var wasFullScreen = isFullScreen;
+            isFullScreen = window.getComputedStyle(iframe).position === 'fixed';
+            container.classList.toggle('mollie-express-fullscreen', isFullScreen);
+            if (wasFullScreen === true && isFullScreen === false) {
+                onClose();
+            }
+        };
+        new MutationObserver(update).observe(iframe, {attributes: true, attributeFilter: ['class', 'style']});
+        update();
+    }
+
+    /**
+     * Loads mollie.js v2 once
+     *
+     * @return {Promise}
+     */
+    function loadMollieJs() {
+        if (typeof window.Mollie !== 'undefined') {
+            return Promise.resolve();
+        }
+        if (mollieJsPromise === null) {
+            mollieJsPromise = new Promise(function (resolve, reject) {
+                var script = document.createElement('script');
+                script.src = MOLLIE_JS_URL;
+                script.onload = resolve;
+                script.onerror = function () {
+                    mollieJsPromise = null;
+                    reject(new Error('mollie.js could not be loaded'));
+                };
+                document.head.appendChild(script);
+            });
+        }
+        return mollieJsPromise;
+    }
+
+    /**
+     * Sends a POST request to the express controller of the shop
+     *
+     * @param {string} shopUrl
+     * @param {URLSearchParams} params
+     * @return {Promise<Object>}
+     */
+    function sendRequest(shopUrl, params) {
+        return fetch(shopUrl + 'index.php', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+            body: params.toString()
+        }).then(function (response) {
+            if (!response.ok) {
+                throw new Error('HTTP ' + response.status);
+            }
+            return response.json();
+        });
+    }
+
+    /**
+     * All containers of one page type (i.e. basket top and bottom) share one session and one checkout
+     *
+     * @param {string} source basket|details
+     * @param {HTMLElement[]} containers
+     * @constructor
+     */
+    function ExpressGroup(source, containers) {
+        this.source = source;
+        this.containers = containers;
+        this.shopUrl = containers[0].getAttribute('data-shop-url');
+        this.stoken = ''; // session token of the shop is returned by createSession (session may not be started on page load)
+        this.form = source === 'details' ? containers[0].closest('form') : null;
+        this.checkout = null;
+        this.components = [];
+        this.expressSessionId = null;
+        this.productParams = '';
+        this.submittedAt = 0;
+        this.refreshTimer = null;
+        this.changeTimer = null;
+        this.submitHandler = this.onSubmit.bind(this);
+    }
+
+    /**
+     * Returns the product parameters of the details form (article, amount, selection lists, persistent params)
+     *
+     * @return {string}
+     */
+    ExpressGroup.prototype.getProductParams = function () {
+        var params = new URLSearchParams();
+        if (this.form === null) {
+            return params.toString();
+        }
+
+        var formData = new FormData(this.form);
+        formData.forEach(function (value, name) {
+            if (name === 'aid' || name === 'am' || name.indexOf('sel[') === 0 || name.indexOf('persparam[') === 0) {
+                params.append(name, value);
+            }
+        });
+        return params.toString();
+    };
+
+    /**
+     * @param {string} fnc
+     * @return {URLSearchParams}
+     */
+    ExpressGroup.prototype.getRequestParams = function (fnc) {
+        var params = new URLSearchParams(fnc === 'createSession' ? this.productParams : '');
+        params.set('cl', 'mollieExpress');
+        params.set('fnc', fnc);
+        params.set('source', this.source);
+        if (fnc !== 'createSession') {
+            params.set('stoken', this.stoken);
+        }
+        return params;
+    };
+
+    /**
+     * @return {boolean}
+     */
+    ExpressGroup.prototype.isInDocument = function () {
+        return this.containers.some(function (container) {
+            return document.body.contains(container);
+        });
+    };
+
+    ExpressGroup.prototype.start = function () {
+        var self = this;
+        this.productParams = this.getProductParams();
+
+        return Promise.all([sendRequest(this.shopUrl, this.getRequestParams('createSession')), loadMollieJs()])
+            .then(function (results) {
+                var response = results[0];
+                if (!response || response.success !== true) {
+                    self.hide();
+                    return;
+                }
+                self.mount(response);
+            })
+            .catch(function (error) {
+                console.warn('Mollie express buttons could not be initialized:', error);
+                self.hide();
+            });
+    };
+
+    /**
+     * @param {Object} response of createSession
+     */
+    ExpressGroup.prototype.mount = function (response) {
+        var self = this;
+        var buttons = {};
+        WALLETS.forEach(function (wallet) {
+            buttons[wallet] = {visibility: response.wallets.indexOf(wallet) !== -1 ? 'automatic' : 'hidden'};
+        });
+
+        this.expressSessionId = response.id;
+        this.stoken = response.stoken;
+        this.checkout = window.Mollie.Checkout(response.clientAccessToken, {locale: response.locale});
+        this.checkout.on('submit', this.submitHandler);
+
+        this.containers.forEach(function (container) {
+            container.setAttribute('data-wallets', String(response.wallets.length)); // the width of the buttons depends on their number
+            var target = container.querySelector('.mollie-express-buttons');
+            target.innerHTML = '';
+            try {
+                var component = self.checkout.create('express-component', {buttons: buttons});
+                self.components.push(component);
+                Promise.resolve(component.mount('#' + target.id))
+                    .then(function () {
+                        container.style.display = '';
+                        watchFullScreen(container, target, function () {
+                            self.onDialogClosed();
+                        });
+                    })
+                    .catch(function (error) {
+                        console.warn('Mollie express component could not be mounted:', error);
+                        container.style.display = 'none';
+                    });
+            } catch (error) {
+                console.warn('Mollie express component could not be created:', error);
+                container.style.display = 'none';
+            }
+        });
+
+        this.scheduleRefresh(REFRESH_AFTER_MS);
+    };
+
+    ExpressGroup.prototype.unmount = function () {
+        this.components.forEach(function (component) {
+            if (typeof component.unmount === 'function') {
+                try {
+                    component.unmount();
+                } catch (error) {
+                    console.warn(error);
+                }
+            }
+        });
+        this.components = [];
+
+        if (this.checkout !== null && typeof this.checkout.off === 'function') {
+            this.checkout.off('submit', this.submitHandler);
+        }
+        this.checkout = null;
+        this.expressSessionId = null;
+
+        this.containers.forEach(function (container) {
+            container.querySelector('.mollie-express-buttons').innerHTML = '';
+        });
+    };
+
+    ExpressGroup.prototype.hide = function () {
+        this.containers.forEach(function (container) {
+            container.style.display = 'none';
+        });
+    };
+
+    ExpressGroup.prototype.refresh = function () {
+        clearTimeout(this.refreshTimer);
+        this.unmount();
+        this.start();
+    };
+
+    /**
+     * @param {number} delay
+     */
+    ExpressGroup.prototype.scheduleRefresh = function (delay) {
+        var self = this;
+        clearTimeout(this.refreshTimer);
+        this.refreshTimer = setTimeout(function () {
+            if (!self.isInDocument()) {
+                self.unmount();
+                return;
+            }
+            if (Date.now() - self.submittedAt < SUBMIT_BLOCKS_REFRESH_MS) { // wallet sheet may still be open
+                self.scheduleRefresh(SUBMIT_BLOCKS_REFRESH_MS);
+                return;
+            }
+            self.refresh();
+        }, delay);
+    };
+
+    /**
+     * Details page: a new session is needed when amount, selection lists or persistent params change
+     */
+    ExpressGroup.prototype.watchProductForm = function () {
+        var self = this;
+        if (this.form === null) {
+            return;
+        }
+
+        var onChange = function () {
+            clearTimeout(self.changeTimer);
+            self.changeTimer = setTimeout(function () {
+                if (self.getProductParams() !== self.productParams && self.isInDocument()) {
+                    self.hideError();
+                    self.refresh();
+                }
+            }, DETAILS_CHANGE_DELAY_MS);
+        };
+        this.form.addEventListener('change', onChange);
+        this.form.addEventListener('input', onChange);
+        this.form.addEventListener('click', onChange); // amount buttons of some themes change the value without an event
+    };
+
+    /**
+     * @param {string} message
+     */
+    ExpressGroup.prototype.showError = function (message) {
+        this.containers.forEach(function (container) {
+            var error = container.querySelector('.mollie-express-error');
+            error.textContent = message || container.getAttribute('data-error-message');
+            error.style.display = '';
+        });
+    };
+
+    ExpressGroup.prototype.hideError = function () {
+        this.containers.forEach(function (container) {
+            container.querySelector('.mollie-express-error').style.display = 'none';
+        });
+    };
+
+    /**
+     * Submit event of the express component: the shop checks the basket before the wallet payment starts
+     *
+     * @param {Object} event
+     */
+    ExpressGroup.prototype.onSubmit = function (event) {
+        var self = this;
+        event.defer();
+        this.hideError();
+
+        if (this.form !== null && this.getProductParams() !== this.productParams) { // changed without a change event
+            event.reject();
+            this.showError(this.containers[0].getAttribute('data-selection-changed-message'));
+            this.refresh();
+            return;
+        }
+
+        var params = this.getRequestParams('validateSubmit');
+        params.set('id', this.expressSessionId);
+
+        sendRequest(this.shopUrl, params)
+            .then(function (response) {
+                if (response && response.success === true) {
+                    self.submittedAt = Date.now();
+                    event.resolve();
+                    return;
+                }
+                event.reject();
+                self.showError(response ? response.message : '');
+            })
+            .catch(function (error) {
+                console.warn(error);
+                event.reject();
+                self.showError('');
+            });
+    };
+
+    /**
+     * The wallet dialog was closed: the articles are checked again and a message is shown if one can not be bought.
+     * The wallet only shows that the address can not be delivered then, because Mollie calls the shipping callback
+     * before the submit event.
+     */
+    ExpressGroup.prototype.onDialogClosed = function () {
+        var self = this;
+        if (this.submittedAt !== 0 && Date.now() - this.submittedAt < SUBMIT_BLOCKS_REFRESH_MS) {
+            return; // the payment was started, the customer is redirected to the shop
+        }
+
+        var params = this.getRequestParams('validateSubmit');
+        params.set('id', this.expressSessionId);
+
+        sendRequest(this.shopUrl, params)
+            .then(function (response) {
+                if (response && response.success === true) {
+                    self.hideError();
+                } else if (response && response.message) {
+                    self.showError(response.message);
+                }
+            })
+            .catch(function (error) {
+                console.warn(error);
+            });
+    };
+
+    /**
+     * Initializes all express containers of the page that are not initialized yet
+     */
+    window.mollieExpressInit = function () {
+        var containersBySource = {};
+        var containers = document.querySelectorAll('[data-mollie-express]:not([data-mollie-initialized])');
+        Array.prototype.forEach.call(containers, function (container) {
+            container.setAttribute('data-mollie-initialized', '1');
+            var source = container.getAttribute('data-mollie-express');
+            if (!containersBySource[source]) {
+                containersBySource[source] = [];
+            }
+            containersBySource[source].push(container);
+        });
+
+        Object.keys(containersBySource).forEach(function (source) {
+            containersBySource[source].forEach(function (container) {
+                var target = container.querySelector('.mollie-express-buttons');
+                groupCounter++;
+                target.id = target.id + '_' + groupCounter; // ids have to be unique after a widget reload
+            });
+            var group = new ExpressGroup(source, containersBySource[source]);
+            group.watchProductForm();
+            group.start();
+        });
+    };
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', window.mollieExpressInit);
+    } else {
+        window.mollieExpressInit();
+    }
+})();

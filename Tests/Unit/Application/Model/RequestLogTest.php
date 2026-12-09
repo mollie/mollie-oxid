@@ -74,6 +74,28 @@ class RequestLogTest extends UnitTestCase
         $this->assertEquals($sOrderId, $aLoggedRequest['metadata']['order_id']);
     }
 
+    public function testLogRequestMasksClientAccessToken()
+    {
+        $aRequest = ['metadata' => [
+            'express_ref' => 'abc',
+            'store_id' => '1',
+        ]];
+        $oResponse = new \stdClass();
+        $oResponse->resource = 'session';
+        $oResponse->id = 'sess_masktest';
+        $oResponse->status = 'open';
+        $oResponse->clientAccessToken = 'sess_masktest.secret123';
+
+        $oRequestLog = new RequestLog();
+        $oRequestLog->logRequest($aRequest, $oResponse, 'maskTestId');
+
+        $sResponse = \OxidEsales\Eshop\Core\DatabaseProvider::getDb()->getOne("SELECT response FROM ".RequestLog::$sTableName." WHERE orderid = ?", array('maskTestId'));
+        $aLoggedResponse = $oRequestLog->decodeData($sResponse);
+
+        $this->assertEquals('***', $aLoggedResponse['clientAccessToken']);
+        $this->assertEquals('sess_masktest', $aLoggedResponse['id']);
+    }
+
     public function testGetLogEntryForOrder()
     {
         $oRequestLog = new RequestLog();

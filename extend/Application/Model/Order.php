@@ -20,7 +20,6 @@ use OxidEsales\Eshop\Core\Exception\DatabaseConnectionException;
 use OxidEsales\Eshop\Core\Exception\DatabaseErrorException;
 use OxidEsales\Eshop\Core\Field;
 use OxidEsales\Eshop\Core\Registry;
-use OxidEsales\EshopCommunity\Application\Model\Country;
 use Mollie\Payment\Application\Helper\User as UserHelper;
 use ReflectionMethod;
 
@@ -36,11 +35,12 @@ class Order extends Order_parent
     protected $blMollieFinalizeReturnMode = false;
 
     /**
-     * Toggles certain behaviours in finalizeOrder for when user ordered with apple pay button
+     * Mollie payment of an express order (Apple Pay, Google Pay or PayPal button)
+     * Toggles certain behaviours in finalizeOrder, since the order is created after the payment
      *
-     * @var bool
+     * @var \Mollie\Api\Resources\Payment|null
      */
-    protected $blMollieIsApplePayButtonMode = false;
+    protected $mollieExpressPayment = null;
 
     /**
      * Toggles certain behaviours in finalizeOrder for when order is being finished automatically
@@ -117,24 +117,24 @@ class Order extends Order_parent
     }
 
     /**
-     * Setter for apple pay button mode
+     * Sets the Mollie payment of an express order, the order is created for this payment in finalizeOrder
      *
-     * @param  bool $blActive
+     * @param  \Mollie\Api\Resources\Payment $oMolliePayment
      * @return void
      */
-    public function mollieSetApplePayButtonMode($blActive)
+    public function mollieSetExpressPayment($oMolliePayment)
     {
-        $this->blMollieIsApplePayButtonMode = $blActive;
+        $this->mollieExpressPayment = $oMolliePayment;
     }
 
     /**
-     * Getter for blMollieIsApplePayButtonMode property
+     * Returns if the order is created for a payment of the express component
      *
      * @return bool
      */
-    public function mollieIsApplePayButtonMode()
+    public function mollieIsExpressMode()
     {
-        return $this->blMollieIsApplePayButtonMode;
+        return $this->mollieExpressPayment !== null;
     }
 
     /**
@@ -434,6 +434,11 @@ class Order extends Order_parent
      */
     protected function _executePayment(Basket $oBasket, $oUserpayment)
     {
+        if ($this->mollieIsExpressMode() === true) { // payment was already done with the express component
+            $this->mollieSetTransactionId($this->mollieExpressPayment->id);
+            return true;
+        }
+
         if ($this->blMollieFinalizeReturnMode === false) {
             return parent::_executePayment($oBasket, $oUserpayment);
         }
@@ -539,7 +544,8 @@ class Order extends Order_parent
      */
     public function validateOrder($oBasket, $oUser)
     {
-        if ($this->blMollieFinishOrderReturnMode === false) {
+        // Express orders are created after the payment, the basket was checked before the payment started (MollieExpress::validateSubmit)
+        if ($this->blMollieFinishOrderReturnMode === false && $this->mollieIsExpressMode() === false) {
             return parent::validateOrder($oBasket, $oUser);
         }
     }
@@ -789,82 +795,58 @@ class Order extends Order_parent
      */
     protected function _setUser($oUser)
     {
-        if ($this->blMollieIsApplePayButtonMode === false) {
-            return parent::_setUser($oUser);
+        if ($this->mollieIsExpressMode() === true) {
+            return $this->mollieSetExpressUser($oUser);
         }
 
-        $oRequest = Registry::getRequest();
-        $aBillingContact = $oRequest->getRequestEscapedParameter('billingContact');
-        $aShippingContact = $oRequest->getRequestEscapedParameter('shippingContact');
+        return parent::_setUser($oUser);
+    }
 
-        if (empty($aBillingContact) || empty($aShippingContact)) {
-            throw new Exception('Address information is missing');
+    /**
+     * Sets user and addresses of an express order
+     * The addresses come from the wallet (billing and shipping address of the Mollie payment), the user account is not changed
+     *
+     * @param  \OxidEsales\Eshop\Application\Model\User $oUser
+     * @return void
+     */
+    protected function mollieSetExpressUser($oUser)
+    {
+        $oPayment = $this->mollieExpressPayment;
+        $oUserHelper = UserHelper::getInstance();
+
+        $oBillingAddress = $oUserHelper->getBillingAddressFromMolliePayment($oPayment);
+        if ($oBillingAddress === false) {
+            // Only without the Mollie beta feature for customer details, the express buttons are only shown to logged in users then
+            parent::_setUser($oUser);
+            return;
         }
-
-        $oCountry = oxNew(Country::class);
 
         $this->oxorder__oxuserid = new Field($oUser->getId());
+        $this->oxorder__oxbillemail = new Field($oUser->oxuser__oxusername->value);
 
-        // bill address
-        $this->oxorder__oxbillemail = new Field($aShippingContact['emailAddress']);
-        if ($oUser->oxuser__oxusername->value) { // in case of user already being logged in
-            $this->oxorder__oxbillemail = new Field($oUser->oxuser__oxusername->value);
+        $aBillingAddress = $oUserHelper->getAddressFieldsFromMollieAddress($oBillingAddress);
+        foreach ($aBillingAddress as $sField => $sValue) {
+            $this->{'oxorder__oxbill'.$sField} = new Field($sValue);
         }
-        $this->oxorder__oxbillfname = new Field($aBillingContact['givenName']);
-        $this->oxorder__oxbilllname = new Field($aBillingContact['familyName']);
 
-        $aBillingStreetSplitInfo = UserHelper::getInstance()->splitStreet($aBillingContact['addressLines']);
-        $this->oxorder__oxbillstreet = new Field($aBillingStreetSplitInfo['street']);
-        $this->oxorder__oxbillstreetnr = new Field($aBillingStreetSplitInfo['number']);
-        $this->oxorder__oxbilladdinfo = new Field($aBillingStreetSplitInfo['addinfo']);
-        $this->oxorder__oxbillcity = new Field($aBillingContact['locality']);
-        $this->oxorder__oxbillcountryid = new Field($oCountry->getIdByCode($aBillingContact['countryCode']));
-        $this->oxorder__oxbillstateid = new Field(UserHelper::getInstance()->getStateFromAdministrativeArea($aBillingContact['administrativeArea']));
-        $this->oxorder__oxbillzip = new Field($aBillingContact['postalCode']);
-        $this->oxorder__oxbillsal = new Field(UserHelper::getInstance()->getSalByFirstname($aBillingContact['givenName']));
-
-        $this->oxorder__oxbillcompany = new Field("");
-        $this->oxorder__oxbillustid = new Field("");
-        $this->oxorder__oxbillfon = new Field("");
-        $this->oxorder__oxbillfax = new Field("");
-
-        $oDelAdress = $this->getDelAddressInfo();
-
-        $oPaymentModel = PaymentHelper::getInstance()->getMolliePaymentModel('mollieapplepay');
-        if ((bool)$oPaymentModel->getConfigParam('ignore_apple_pay_delivery_address') === true && !empty($oDelAdress)) {
-            // set delivery address (OXID Standard)
-            $this->oxorder__oxdelcompany = clone $oDelAdress->oxaddress__oxcompany;
-            $this->oxorder__oxdelfname = clone $oDelAdress->oxaddress__oxfname;
-            $this->oxorder__oxdellname = clone $oDelAdress->oxaddress__oxlname;
-            $this->oxorder__oxdelstreet = clone $oDelAdress->oxaddress__oxstreet;
-            $this->oxorder__oxdelstreetnr = clone $oDelAdress->oxaddress__oxstreetnr;
-            $this->oxorder__oxdeladdinfo = clone $oDelAdress->oxaddress__oxaddinfo;
-            $this->oxorder__oxdelcity = clone $oDelAdress->oxaddress__oxcity;
-            $this->oxorder__oxdelcountryid = clone $oDelAdress->oxaddress__oxcountryid;
-            $this->oxorder__oxdelstateid = clone $oDelAdress->oxaddress__oxstateid;
-            $this->oxorder__oxdelzip = clone $oDelAdress->oxaddress__oxzip;
-            $this->oxorder__oxdelfon = clone $oDelAdress->oxaddress__oxfon;
-            $this->oxorder__oxdelfax = clone $oDelAdress->oxaddress__oxfax;
-            $this->oxorder__oxdelsal = clone $oDelAdress->oxaddress__oxsal;
-        } else {
-            // set delivery address (shippingContact from Apple Pay)
-            $this->oxorder__oxdelfname = new Field($aShippingContact['givenName']);
-            $this->oxorder__oxdellname = new Field($aShippingContact['familyName']);
-
-            $aShippingStreetSplitInfo = UserHelper::getInstance()->splitStreet($aShippingContact['addressLines']);
-            $this->oxorder__oxdelstreet = new Field($aShippingStreetSplitInfo['street']);
-            $this->oxorder__oxdelstreetnr = new Field($aShippingStreetSplitInfo['number']);
-            $this->oxorder__oxdeladdinfo = new Field($aShippingStreetSplitInfo['addinfo']);
-            $this->oxorder__oxdelcity = new Field($aShippingContact['locality']);
-            $this->oxorder__oxdelcountryid = new Field($oCountry->getIdByCode($aShippingContact['countryCode']));
-            $this->oxorder__oxdelstateid = new Field(UserHelper::getInstance()->getStateFromAdministrativeArea($aShippingContact['administrativeArea']));
-            $this->oxorder__oxdelzip = new Field($aShippingContact['postalCode']);
-            $this->oxorder__oxdelsal = new Field(UserHelper::getInstance()->getSalByFirstname($aShippingContact['givenName']));
-
-            $this->oxorder__oxdelcompany = new Field("");
-            $this->oxorder__oxdelfon = new Field("");
-            $this->oxorder__oxdelfax = new Field("");
+        if (!empty($oPayment->shippingAddress)) {
+            $aShippingAddress = $oUserHelper->getAddressFieldsFromMollieAddress($oPayment->shippingAddress);
+            if ($aShippingAddress != $aBillingAddress) { // Oxid leaves the delivery address empty when it is the billing address
+                foreach ($aShippingAddress as $sField => $sValue) {
+                    $this->{'oxorder__oxdel'.$sField} = new Field($sValue);
+                }
+            }
         }
+    }
+
+    /**
+     * Puts the basket of the order into the session, i.e. for the thankyou page after an express payment
+     *
+     * @return void
+     */
+    public function mollieSetOrderBasketToSession()
+    {
+        $this->mollieRecreateBasketForEmail();
     }
 
     /**
@@ -877,7 +859,7 @@ class Order extends Order_parent
      */
     public function validateDeliveryAddress($oUser)
     {
-        if ($this->blMollieIsApplePayButtonMode === false && $this->blMollieReinitializePaymentMode === false) {
+        if ($this->blMollieReinitializePaymentMode === false) {
             return parent::validateDeliveryAddress($oUser);
         }
         return 0;

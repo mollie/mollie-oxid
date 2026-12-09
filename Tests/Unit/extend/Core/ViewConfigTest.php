@@ -26,72 +26,6 @@ class ViewConfigTest extends UnitTestCase
         $this->assertEquals($expected, $result);
     }
 
-    public function testMollieCanShowApplePayButton()
-    {
-        $oConfig = $this->getMockBuilder(\OxidEsales\Eshop\Core\Config::class)->disableOriginalConstructor()->getMock();
-        $oConfig->method('getShopConfVar')->willReturn('live');
-
-        Registry::set(\OxidEsales\Eshop\Core\Config::class, $oConfig);
-
-        $oPaymentModel = $this->getMockBuilder(Banktransfer::class)->disableOriginalConstructor()->getMock();
-        $oPaymentModel->method('isMolliePaymentActive')->willReturn(true);
-        $oPaymentModel->method('mollieIsBasketSumInLimits')->willReturn(true);
-
-        $oPayment = $this->getMockBuilder(\OxidEsales\Eshop\Application\Model\Payment::class)->disableOriginalConstructor()->getMock();
-        $oPayment->method('load')->willReturn(true);
-        $oPayment->method('__get')->willReturnMap([
-            ['oxpayments__oxactive', new \OxidEsales\Eshop\Core\Field(1)],
-            ['oxpayments__oxfromamount', new \OxidEsales\Eshop\Core\Field(20)],
-            ['oxpayments__oxtoamount', new \OxidEsales\Eshop\Core\Field(100000)],
-        ]);
-        $oPayment->method('getMolliePaymentModel')->willReturn($oPaymentModel);
-
-        UtilsObject::setClassInstance(\OxidEsales\Eshop\Application\Model\Payment::class, $oPayment);
-
-        $oViewConfig = new \Mollie\Payment\extend\Core\ViewConfig();
-        $result = $oViewConfig->mollieCanShowApplePayButton(50);
-
-        $this->assertTrue($result);
-
-        $result = $oViewConfig->mollieCanShowApplePayButton(10);
-
-        $this->assertFalse($result);
-    }
-
-    public function testMollieGetHomeCountryCode()
-    {
-        $expected = 'test';
-
-        $oConfig = $this->getMockBuilder(\OxidEsales\Eshop\Core\Config::class)->disableOriginalConstructor()->getMock();
-        $oConfig->method('getConfigParam')->willReturn(['homeCountryId']);
-
-        $oCountry = $this->getMockBuilder(\OxidEsales\Eshop\Application\Model\Country::class)->disableOriginalConstructor()->getMock();
-        $oCountry->method('load')->willReturn(true);
-        $oCountry->method('__get')->willReturn(new \OxidEsales\Eshop\Core\Field($expected));
-
-        UtilsObject::setClassInstance(\OxidEsales\Eshop\Application\Model\Country::class, $oCountry);
-
-        Registry::set(\OxidEsales\Eshop\Core\Config::class, $oConfig);
-
-        $oViewConfig = new \Mollie\Payment\extend\Core\ViewConfig();
-        $result = $oViewConfig->mollieGetHomeCountryCode();
-
-        $this->assertEquals($expected, $result);
-    }
-
-    public function testMollieGetHomeCountryCodeFalse()
-    {
-        $oConfig = $this->getMockBuilder(\OxidEsales\Eshop\Core\Config::class)->disableOriginalConstructor()->getMock();
-        $oConfig->method('getConfigParam')->willReturn(false);
-
-        Registry::set(\OxidEsales\Eshop\Core\Config::class, $oConfig);
-
-        $oViewConfig = new \Mollie\Payment\extend\Core\ViewConfig();
-        $result = $oViewConfig->mollieGetHomeCountryCode();
-
-        $this->assertFalse($result);
-    }
-
     public function testMollieGetCurrentCurrency()
     {
         $expected = "Test";
@@ -125,33 +59,77 @@ class ViewConfigTest extends UnitTestCase
         $this->assertEquals($expected, $result);
     }
 
-    public function testMollieShowApplePayButtonOnBasket()
+    public function testMollieGetModuleFileUrl()
     {
-        $expected = true;
+        $oViewConfig = $this->getMockBuilder(\Mollie\Payment\extend\Core\ViewConfig::class)->setMethods(['getModuleUrl', 'getModulePath'])->getMock();
+        $oViewConfig->method('getModuleUrl')->willReturn('https://shop.test/modules/mollie/molliepayment/out/src/css/mollie.css');
+        $oViewConfig->method('getModulePath')->willReturn(__FILE__);
 
-        $oConfig = $this->getMockBuilder(\OxidEsales\Eshop\Core\Config::class)->disableOriginalConstructor()->getMock();
-        $oConfig->method('getShopConfVar')->willReturn($expected);
-
-        Registry::set(\OxidEsales\Eshop\Core\Config::class, $oConfig);
-
-        $oViewConfig = new \Mollie\Payment\extend\Core\ViewConfig();
-        $result = $oViewConfig->mollieShowApplePayButtonOnBasket();
-
-        $this->assertEquals($expected, $result);
+        $this->assertEquals('https://shop.test/modules/mollie/molliepayment/out/src/css/mollie.css?'.filemtime(__FILE__), $oViewConfig->mollieGetModuleFileUrl('out/src/css/mollie.css'));
     }
 
-    public function testMollieShowApplePayButtonOnDetails()
+    public function testMollieCanShowExpressButtonsInactive()
     {
-        $expected = true;
+        $oExpress = $this->getMockBuilder(\Mollie\Payment\Application\Helper\Express::class)->setMethods(['isExpressActiveForSource', 'getAvailableWallets'])->getMock();
+        $oExpress->method('isExpressActiveForSource')->willReturn(false);
+        $oExpress->expects($this->never())->method('getAvailableWallets');
+        UtilsObject::setClassInstance(\Mollie\Payment\Application\Helper\Express::class, $oExpress);
+        \Mollie\Payment\Application\Helper\Express::destroyInstance();
 
-        $oConfig = $this->getMockBuilder(\OxidEsales\Eshop\Core\Config::class)->disableOriginalConstructor()->getMock();
-        $oConfig->method('getShopConfVar')->willReturn($expected);
+        $oViewConfig = new \Mollie\Payment\extend\Core\ViewConfig();
 
+        $this->assertFalse($oViewConfig->mollieCanShowExpressButtons('basket', 10));
+
+        \Mollie\Payment\Application\Helper\Express::destroyInstance();
+    }
+
+    public function testMollieCanShowExpressButtons()
+    {
+        $oExpress = $this->getMockBuilder(\Mollie\Payment\Application\Helper\Express::class)->setMethods(['isExpressActiveForSource', 'getAvailableWallets'])->getMock();
+        $oExpress->method('isExpressActiveForSource')->willReturn(true);
+        $oExpress->method('getAvailableWallets')->willReturnOnConsecutiveCalls(['paypal' => 'molliepaypal'], []);
+        UtilsObject::setClassInstance(\Mollie\Payment\Application\Helper\Express::class, $oExpress);
+        \Mollie\Payment\Application\Helper\Express::destroyInstance();
+
+        $oViewConfig = new \Mollie\Payment\extend\Core\ViewConfig();
+
+        $this->assertTrue($oViewConfig->mollieCanShowExpressButtons('details', 10));
+        $this->assertFalse($oViewConfig->mollieCanShowExpressButtons('details', 10));
+
+        \Mollie\Payment\Application\Helper\Express::destroyInstance();
+    }
+
+    public function testMollieGetExpressTermsHintDisabled()
+    {
+        $oConfig = $this->getMockBuilder(\OxidEsales\Eshop\Core\Config::class)->disableOriginalConstructor()->setMethods(['getShopConfVar'])->getMock();
+        $oConfig->method('getShopConfVar')->willReturn(false);
         Registry::set(\OxidEsales\Eshop\Core\Config::class, $oConfig);
 
         $oViewConfig = new \Mollie\Payment\extend\Core\ViewConfig();
-        $result = $oViewConfig->mollieShowApplePayButtonOnDetails();
 
-        $this->assertEquals($expected, $result);
+        $this->assertEquals('', $oViewConfig->mollieGetExpressTermsHint());
+    }
+
+    public function testMollieGetExpressTermsHint()
+    {
+        $oOriginalConfig = Registry::getConfig();
+        $oConfig = $this->getMockBuilder(\OxidEsales\Eshop\Core\Config::class)->disableOriginalConstructor()->setMethods(['getShopConfVar'])->getMock();
+        $oConfig->method('getShopConfVar')->willReturn(true);
+        Registry::set(\OxidEsales\Eshop\Core\Config::class, $oConfig);
+
+        $oContent = $this->getMockBuilder(\OxidEsales\Eshop\Application\Model\Content::class)->disableOriginalConstructor()->setMethods(['loadByIdent', 'getLink'])->getMock();
+        $oContent->method('loadByIdent')->willReturnOnConsecutiveCalls(true, false);
+        $oContent->method('getLink')->willReturn('https://shop.test/agb?a=1&b=2');
+        UtilsObject::setClassInstance(\OxidEsales\Eshop\Application\Model\Content::class, $oContent);
+
+        $oViewConfig = new \Mollie\Payment\extend\Core\ViewConfig();
+        $result = $oViewConfig->mollieGetExpressTermsHint();
+
+        Registry::set(\OxidEsales\Eshop\Core\Config::class, $oOriginalConfig);
+
+        $oLang = Registry::getLang();
+        $sTerms = '<a href="https://shop.test/agb?a=1&amp;b=2" target="_blank" rel="noopener">'.htmlspecialchars($oLang->translateString('MOLLIE_EXPRESS_TERMS')).'</a>';
+        $sWithdrawal = htmlspecialchars($oLang->translateString('MOLLIE_EXPRESS_WITHDRAWAL'));
+        $this->assertEquals(sprintf($oLang->translateString('MOLLIE_EXPRESS_TERMS_HINT'), $sTerms, $sWithdrawal), $result);
     }
 }

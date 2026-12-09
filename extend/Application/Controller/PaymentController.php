@@ -38,7 +38,7 @@ class PaymentController extends PaymentController_parent
         foreach ($this->_oPaymentList as $oPayment) {
             if (method_exists($oPayment, 'isMolliePaymentMethod') && $oPayment->isMolliePaymentMethod() === true) {
                 $oMolliePayment = $oPayment->getMolliePaymentModel($oBasket->getPrice()->getBruttoPrice(), $oBasket->getBasketCurrency()->name);
-                if ($oMolliePayment->isMethodAvailable($oBasket) === false) {
+                if ($oMolliePayment->isExpressOnly() === true || $oMolliePayment->isMethodAvailable($oBasket) === false) {
                     unset($this->_oPaymentList[$oPayment->getId()]);
                 }
             }

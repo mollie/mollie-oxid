@@ -162,6 +162,20 @@ abstract class Base
     protected $blIsOpenStatusOnReturnAllowed = false;
 
     /**
+     * Wallet code of the Mollie express component (applepay, googlepay, paypal) or false if the method has no express button
+     *
+     * @var string|false
+     */
+    protected $sExpressWallet = false;
+
+    /**
+     * true = the method can only be used with the express buttons and is not shown in the payment list of the checkout
+     *
+     * @var bool
+     */
+    protected $blIsExpressOnly = false;
+
+    /**
      * Return Oxid payment id
      *
      * @return string
@@ -685,6 +699,26 @@ abstract class Base
     }
 
     /**
+     * Returns the wallet code of the Mollie express component or false if the method has no express button
+     *
+     * @return string|false
+     */
+    public function getExpressWallet()
+    {
+        return $this->sExpressWallet;
+    }
+
+    /**
+     * Returns if the express button of this method is activated in the payment configuration
+     *
+     * @return bool
+     */
+    public function isExpressButtonActive()
+    {
+        return $this->getExpressWallet() !== false && $this->getConfigParam('express_button') == 1;
+    }
+
+    /**
      * Returns if this method is deprecated
      *
      * @return bool
@@ -880,6 +914,16 @@ abstract class Base
             }
         }
         return $this->blHasHardRestrictions;
+    }
+
+    /**
+     * Returns if the method can only be used with the express buttons (not in the payment list of the checkout)
+     *
+     * @return bool
+     */
+    public function isExpressOnly()
+    {
+        return $this->blIsExpressOnly;
     }
 
     /**

@@ -112,6 +112,24 @@
             [{oxinputhelp ident="MOLLIE_SHOW_WHEN_NOT_AVAILABLE_HELP"}]
         </td>
     </tr>
+    [{if $paymentModel->getExpressWallet() !== false}]
+        <tr>
+            <td class="edittext" width="70">
+                [{oxmultilang ident="MOLLIE_EXPRESS_BUTTON"}]
+            </td>
+            <td class="edittext">
+                <input type="hidden" name="mollie[express_button]" value="0">
+                <input class="edittext" type="checkbox" name="mollie[express_button]" value="1" [{if $paymentModel->getConfigParam('express_button') == 1}]checked[{/if}] [{$readonly}]>
+                [{oxinputhelp ident="MOLLIE_EXPRESS_BUTTON_HELP"}]
+                [{if $paymentModel->isExpressOnly() === true}]
+                    <br>[{oxmultilang ident="MOLLIE_EXPRESS_ONLY_HINT"}]
+                [{/if}]
+                [{if $paymentModel->getExpressWallet() == 'applepay'}]
+                    <br>[{oxmultilang ident="MOLLIE_EXPRESS_APPLEPAY_DOMAIN_HINT"}]
+                [{/if}]
+            </td>
+        </tr>
+    [{/if}]
     [{if $paymentModel->getCustomConfigTemplate() !== false}]
         [{include file=$paymentModel->getCustomConfigTemplate()}]
     [{/if}]

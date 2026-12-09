@@ -1,0 +1,361 @@
+<?php
+
+namespace Mollie\Payment\Tests\Unit\Application\Model;
+
+use Mollie\Payment\Application\Helper\Express;
+use Mollie\Payment\Application\Helper\User as UserHelper;
+use Mollie\Payment\Application\Model\ExpressOrderCreator;
+use Mollie\Payment\Application\Model\ExpressSession;
+use Mollie\Payment\Application\Model\Payment\ApplePay;
+use Mollie\Payment\Application\Model\TransactionHandler\Payment as PaymentTransactionHandler;
+use OxidEsales\Eshop\Application\Model\Basket;
+use OxidEsales\Eshop\Application\Model\Order;
+use OxidEsales\Eshop\Application\Model\User;
+use OxidEsales\Eshop\Core\DatabaseProvider;
+use OxidEsales\Eshop\Core\Field;
+use OxidEsales\Eshop\Core\UtilsObject;
+use OxidEsales\TestingLibrary\UnitTestCase;
+
+class ExpressOrderCreatorTest extends UnitTestCase
+{
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $oDbMetaDataHandler = oxNew(\OxidEsales\Eshop\Core\DbMetaDataHandler::class);
+        if ($oDbMetaDataHandler->tableExists(ExpressSession::$sTableName) === false) {
+            DatabaseProvider::getDb()->execute(ExpressSession::getTableCreateQuery());
+        }
+        UtilsObject::resetClassInstances();
+        Express::destroyInstance();
+        UserHelper::destroyInstance();
+    }
+
+    protected function tearDown(): void
+    {
+        DatabaseProvider::getDb()->execute('DELETE FROM `'.ExpressSession::$sTableName.'`');
+        UtilsObject::resetClassInstances();
+        Express::destroyInstance();
+        UserHelper::destroyInstance();
+
+        parent::tearDown();
+    }
+
+    /**
+     * @param  string $sStatus
+     * @param  string $sUserId
+     * @return ExpressSession
+     */
+    protected function createExpressSessionRow($sStatus, $sUserId = '')
+    {
+        $oExpressSession = new ExpressSession();
+        $oExpressSession->setId('expresstest');
+        $oExpressSession->mollieexpresssession__oxshopid = new Field(1);
+        $oExpressSession->mollieexpresssession__reference = new Field('ref123');
+        $oExpressSession->mollieexpresssession__oxuserid = new Field($sUserId);
+        $oExpressSession->mollieexpresssession__source = new Field(ExpressSession::SOURCE_BASKET);
+        $oExpressSession->mollieexpresssession__status = new Field($sStatus);
+        $oExpressSession->mollieexpresssession__errormessage = new Field('');
+        $oExpressSession->setSnapshot(['articles' => [['id' => 'art1', 'amount' => 1]]]);
+        $oExpressSession->save();
+
+        $oExpressSession = new ExpressSession();
+        $oExpressSession->load('expresstest');
+        return $oExpressSession;
+    }
+
+    /**
+     * @param  bool $blPaid
+     * @return \Mollie\Api\Resources\Payment
+     */
+    protected function getMolliePayment($blPaid = true)
+    {
+        $oPayment = $this->getMockBuilder(\Mollie\Api\Resources\Payment::class)->disableOriginalConstructor()->setMethods(['isPaid', 'isAuthorized'])->getMock();
+        $oPayment->method('isPaid')->willReturn($blPaid);
+        $oPayment->method('isAuthorized')->willReturn(false);
+        $oPayment->id = 'tr_test123';
+        $oPayment->method = 'creditcard';
+        $oPayment->amount = (object)['value' => '10.00', 'currency' => 'EUR'];
+        $oPayment->metadata = (object)['express_ref' => 'ref123', 'store_id' => 1];
+        $oPayment->billingAddress = (object)[
+            'givenName' => 'Max',
+            'familyName' => 'Mustermann',
+            'email' => 'max@example.com',
+            'streetAndNumber' => 'Hauptstr. 1',
+            'postalCode' => '12345',
+            'city' => 'Berlin',
+            'country' => 'DE',
+        ];
+        $oPayment->lines = [
+            (object)['type' => 'physical', 'sku' => 'ART1'],
+            (object)['type' => 'shipping_fee', 'reference' => 'oxidstandard'],
+        ];
+        return $oPayment;
+    }
+
+    public function testCreateOrderCompletedSessionReturnsExistingOrder()
+    {
+        $oExpressSession = $this->createExpressSessionRow(ExpressSession::STATUS_COMPLETED);
+        $oExpressSession->mollieexpresssession__oxorderid = new Field('order123');
+
+        $oOrder = $this->getMockBuilder(Order::class)->disableOriginalConstructor()->setMethods(['load'])->getMock();
+        $oOrder->expects($this->once())->method('load')->with('order123')->willReturn(true);
+        UtilsObject::setClassInstance(Order::class, $oOrder);
+
+        $oCreator = $this->getMockBuilder(ExpressOrderCreator::class)->setMethods(['finalizeOrder'])->getMock();
+        $oCreator->expects($this->never())->method('finalizeOrder');
+
+        $this->assertSame($oOrder, $oCreator->createOrder($oExpressSession, $this->getMolliePayment()));
+    }
+
+    public function testCreateOrderAlreadyProcessing()
+    {
+        $oExpressSession = $this->createExpressSessionRow(ExpressSession::STATUS_PROCESSING);
+
+        $oCreator = $this->getMockBuilder(ExpressOrderCreator::class)->setMethods(['finalizeOrder'])->getMock();
+        $oCreator->expects($this->never())->method('finalizeOrder');
+
+        $this->assertFalse($oCreator->createOrder($oExpressSession, $this->getMolliePayment()));
+    }
+
+    public function testCreateOrderSuccess()
+    {
+        $oExpressSession = $this->createExpressSessionRow(ExpressSession::STATUS_OPEN);
+
+        $oOrder = $this->getMockBuilder(Order::class)->disableOriginalConstructor()->setMethods(['getId'])->getMock();
+        $oOrder->method('getId')->willReturn('order123');
+
+        $oCreator = $this->getMockBuilder(ExpressOrderCreator::class)->setMethods(['finalizeOrder'])->getMock();
+        $oCreator->expects($this->once())->method('finalizeOrder')->willReturn($oOrder);
+
+        $this->assertSame($oOrder, $oCreator->createOrder($oExpressSession, $this->getMolliePayment()));
+
+        $oExpressSession = new ExpressSession();
+        $oExpressSession->load('expresstest');
+        $this->assertEquals(ExpressSession::STATUS_COMPLETED, $oExpressSession->getStatus());
+        $this->assertEquals('tr_test123', $oExpressSession->mollieexpresssession__mollietransid->value);
+        $this->assertEquals('order123', $oExpressSession->mollieexpresssession__oxorderid->value);
+    }
+
+    public function testCreateOrderFailure()
+    {
+        $oExpressSession = $this->createExpressSessionRow(ExpressSession::STATUS_OPEN);
+
+        $oCreator = $this->getMockBuilder(ExpressOrderCreator::class)->setMethods(['finalizeOrder'])->getMock();
+        $oCreator->method('finalizeOrder')->willThrowException(new \Exception('Payment has no address'));
+
+        $this->assertFalse($oCreator->createOrder($oExpressSession, $this->getMolliePayment()));
+
+        $oExpressSession = new ExpressSession();
+        $oExpressSession->load('expresstest');
+        $this->assertEquals(ExpressSession::STATUS_FAILED, $oExpressSession->getStatus());
+        $this->assertStringContainsString('tr_test123', $oExpressSession->mollieexpresssession__errormessage->value);
+        $this->assertStringContainsString('Payment has no address', $oExpressSession->mollieexpresssession__errormessage->value);
+    }
+
+    public function testCreateOrderError()
+    {
+        $oExpressSession = $this->createExpressSessionRow(ExpressSession::STATUS_OPEN);
+
+        $oCreator = $this->getMockBuilder(ExpressOrderCreator::class)->setMethods(['finalizeOrder'])->getMock();
+        $oCreator->method('finalizeOrder')->willThrowException(new \TypeError('Argument must be of type string'));
+
+        $this->assertFalse($oCreator->createOrder($oExpressSession, $this->getMolliePayment()));
+
+        $oExpressSession = new ExpressSession();
+        $oExpressSession->load('expresstest');
+        $this->assertEquals(ExpressSession::STATUS_FAILED, $oExpressSession->getStatus());
+        $this->assertEquals('tr_test123', $oExpressSession->mollieexpresssession__mollietransid->value);
+        $this->assertStringContainsString('Argument must be of type string', $oExpressSession->mollieexpresssession__errormessage->value);
+    }
+
+    public function testHandleWebhookPaymentUnknownSession()
+    {
+        $oCreator = $this->getMockBuilder(ExpressOrderCreator::class)->setMethods(['createOrder'])->getMock();
+        $oCreator->expects($this->never())->method('createOrder');
+
+        $this->assertTrue($oCreator->handleWebhookPayment($this->getMolliePayment()));
+    }
+
+    public function testHandleWebhookPaymentNotPaid()
+    {
+        $this->createExpressSessionRow(ExpressSession::STATUS_OPEN);
+
+        $oCreator = $this->getMockBuilder(ExpressOrderCreator::class)->setMethods(['createOrder'])->getMock();
+        $oCreator->expects($this->never())->method('createOrder');
+
+        $this->assertTrue($oCreator->handleWebhookPayment($this->getMolliePayment(false)));
+    }
+
+    public function testHandleWebhookPaymentOrderCreated()
+    {
+        $this->createExpressSessionRow(ExpressSession::STATUS_OPEN);
+
+        $oOrder = $this->getMockBuilder(Order::class)->disableOriginalConstructor()->getMock();
+
+        $oCreator = $this->getMockBuilder(ExpressOrderCreator::class)->setMethods(['createOrder'])->getMock();
+        $oCreator->expects($this->once())->method('createOrder')->willReturn($oOrder);
+
+        $this->assertTrue($oCreator->handleWebhookPayment($this->getMolliePayment()));
+    }
+
+    public function testHandleWebhookPaymentProcessingElsewhere()
+    {
+        $this->createExpressSessionRow(ExpressSession::STATUS_PROCESSING);
+
+        $this->assertFalse((new ExpressOrderCreator())->handleWebhookPayment($this->getMolliePayment()));
+    }
+
+    public function testHandleWebhookPaymentFailedBefore()
+    {
+        $this->createExpressSessionRow(ExpressSession::STATUS_FAILED);
+
+        $this->assertTrue((new ExpressOrderCreator())->handleWebhookPayment($this->getMolliePayment()));
+    }
+
+    public function testFinalizeOrderGuest()
+    {
+        $oExpressSession = $this->createExpressSessionRow(ExpressSession::STATUS_OPEN);
+        $oMolliePayment = $this->getMolliePayment();
+
+        $oBasketUser = $this->getMockBuilder(User::class)->disableOriginalConstructor()->getMock();
+        $oBasket = $this->getMockBuilder(Basket::class)->disableOriginalConstructor()->getMock();
+
+        $oExpress = $this->getMockBuilder(Express::class)->setMethods(['setShopContext', 'getPaymentIdForMolliePayment', 'getShippingUser', 'createBasketFromSnapshot'])->getMock();
+        $oExpress->expects($this->once())->method('setShopContext');
+        $oExpress->method('getPaymentIdForMolliePayment')->willReturn('mollieapplepay');
+        $oExpress->expects($this->once())->method('getShippingUser')->with($oExpressSession, $this->anything(), $this->callback(function ($aAddress) {
+            return $aAddress['postalCode'] === '12345' && $aAddress['city'] === 'Berlin';
+        }))->willReturn($oBasketUser);
+        $oExpress->expects($this->once())->method('createBasketFromSnapshot')
+            ->with($oExpressSession, $oBasketUser, 'mollieapplepay', 'oxidstandard')
+            ->willReturn($oBasket);
+        UtilsObject::setClassInstance(Express::class, $oExpress);
+
+        $oOrderUser = $this->getMockBuilder(User::class)->disableOriginalConstructor()->setMethods(['onOrderExecute'])->getMock();
+        $oOrderUser->expects($this->once())->method('onOrderExecute')->with($oBasket, Order::ORDER_STATE_OK);
+
+        $oUserHelper = $this->getMockBuilder(UserHelper::class)->disableOriginalConstructor()->setMethods(['getExpressOrderUser'])->getMock();
+        $oUserHelper->expects($this->once())->method('getExpressOrderUser')->with($oMolliePayment->billingAddress)->willReturn($oOrderUser);
+        UtilsObject::setClassInstance(UserHelper::class, $oUserHelper);
+
+        $oTransactionHandler = $this->getMockBuilder(PaymentTransactionHandler::class)->disableOriginalConstructor()->getMock();
+        $oTransactionHandler->expects($this->once())->method('processTransaction')->with($this->anything(), 'webhook');
+
+        $oPaymentModel = $this->getMockBuilder(ApplePay::class)->disableOriginalConstructor()->getMock();
+        $oPaymentModel->method('getTransactionHandler')->willReturn($oTransactionHandler);
+
+        $oOrder = $this->getMockBuilder(Order::class)->disableOriginalConstructor()->setMethods(['mollieSetExpressPayment', 'finalizeOrder', 'mollieGetPaymentModel', 'getId'])->getMock();
+        $oOrder->expects($this->once())->method('mollieSetExpressPayment')->with($oMolliePayment);
+        $oOrder->expects($this->once())->method('finalizeOrder')->with($oBasket, $oOrderUser)->willReturn(Order::ORDER_STATE_OK);
+        $oOrder->method('mollieGetPaymentModel')->willReturn($oPaymentModel);
+        $oOrder->method('getId')->willReturn('order123');
+        $oOrder->oxorder__oxtotalordersum = new Field(10.00);
+        $oOrder->oxorder__oxordernr = new Field(4711);
+        UtilsObject::setClassInstance(Order::class, $oOrder);
+
+        $result = (new ExpressOrderCreator())->createOrder($oExpressSession, $oMolliePayment);
+
+        $this->assertSame($oOrder, $result);
+        $this->assertEquals('mollieapplepay', \OxidEsales\Eshop\Core\Registry::getSession()->getVariable('paymentid'));
+        $this->assertNotEmpty(\OxidEsales\Eshop\Core\Registry::getSession()->getVariable('sess_challenge'));
+    }
+
+    public function testFinalizeOrderStateError()
+    {
+        $oExpressSession = $this->createExpressSessionRow(ExpressSession::STATUS_OPEN, 'oxdefaultadmin');
+
+        $oExpress = $this->getMockBuilder(Express::class)->setMethods(['setShopContext', 'getPaymentIdForMolliePayment', 'getShippingUser', 'createBasketFromSnapshot'])->getMock();
+        $oExpress->method('getPaymentIdForMolliePayment')->willReturn('mollieapplepay');
+        $oExpress->method('getShippingUser')->willReturn($this->getMockBuilder(User::class)->disableOriginalConstructor()->getMock());
+        $oExpress->method('createBasketFromSnapshot')->willReturn($this->getMockBuilder(Basket::class)->disableOriginalConstructor()->getMock());
+        UtilsObject::setClassInstance(Express::class, $oExpress);
+
+        $oOrder = $this->getMockBuilder(Order::class)->disableOriginalConstructor()->setMethods(['mollieSetExpressPayment', 'finalizeOrder'])->getMock();
+        $oOrder->method('finalizeOrder')->willReturn(Order::ORDER_STATE_INVALIDDELIVERY);
+        UtilsObject::setClassInstance(Order::class, $oOrder);
+
+        $this->assertFalse((new ExpressOrderCreator())->createOrder($oExpressSession, $this->getMolliePayment()));
+
+        $oExpressSession->load('expresstest');
+        $this->assertEquals(ExpressSession::STATUS_FAILED, $oExpressSession->getStatus());
+        $this->assertStringContainsString('finalizeOrder returned state', $oExpressSession->mollieexpresssession__errormessage->value);
+    }
+
+    public function testFinalizeOrderUnknownWallet()
+    {
+        $oExpressSession = $this->createExpressSessionRow(ExpressSession::STATUS_OPEN);
+
+        $oExpress = $this->getMockBuilder(Express::class)->setMethods(['setShopContext', 'getPaymentIdForMolliePayment'])->getMock();
+        $oExpress->method('getPaymentIdForMolliePayment')->willReturn(false);
+        UtilsObject::setClassInstance(Express::class, $oExpress);
+
+        $this->assertFalse((new ExpressOrderCreator())->createOrder($oExpressSession, $this->getMolliePayment()));
+
+        $oExpressSession->load('expresstest');
+        $this->assertStringContainsString('No active express payment method', $oExpressSession->mollieexpresssession__errormessage->value);
+    }
+
+    public function testGetOrderUserLoggedInUser()
+    {
+        $oExpressSession = $this->createExpressSessionRow(ExpressSession::STATUS_OPEN, 'oxdefaultadmin');
+
+        $oCreator = oxNew($this->getProxyClassName(ExpressOrderCreator::class));
+        $oUser = $oCreator->getOrderUser($oExpressSession, $this->getMolliePayment());
+
+        $this->assertEquals('oxdefaultadmin', $oUser->getId());
+    }
+
+    public function testGetOrderUserWithoutEmail()
+    {
+        $oExpressSession = $this->createExpressSessionRow(ExpressSession::STATUS_OPEN);
+        $oMolliePayment = $this->getMolliePayment();
+        $oMolliePayment->billingAddress = null;
+
+        $oCreator = oxNew($this->getProxyClassName(ExpressOrderCreator::class));
+
+        $this->expectException(\Exception::class);
+        $oCreator->getOrderUser($oExpressSession, $oMolliePayment);
+    }
+
+    public function testGetBasketUserWithoutAddressUsesSessionUser()
+    {
+        $oExpressSession = $this->createExpressSessionRow(ExpressSession::STATUS_OPEN, 'oxdefaultadmin');
+        $oMolliePayment = $this->getMolliePayment();
+        $oMolliePayment->billingAddress = null;
+
+        $oCreator = oxNew($this->getProxyClassName(ExpressOrderCreator::class));
+        $oUser = $oCreator->getBasketUser($oExpressSession, $oMolliePayment);
+
+        $this->assertEquals('oxdefaultadmin', $oUser->getId());
+    }
+
+    public function testGetBasketUserWithoutAddressAndUser()
+    {
+        $oExpressSession = $this->createExpressSessionRow(ExpressSession::STATUS_OPEN);
+        $oMolliePayment = $this->getMolliePayment();
+        $oMolliePayment->billingAddress = null;
+
+        $oCreator = oxNew($this->getProxyClassName(ExpressOrderCreator::class));
+
+        $this->expectException(\Exception::class);
+        $oCreator->getBasketUser($oExpressSession, $oMolliePayment);
+    }
+
+    public function testGetShippingSetId()
+    {
+        $oCreator = oxNew($this->getProxyClassName(ExpressOrderCreator::class));
+        $oMolliePayment = $this->getMolliePayment();
+
+        $this->assertEquals('oxidstandard', $oCreator->getShippingSetId($oMolliePayment));
+
+        $oMolliePayment->lines = [(object)['type' => 'shipping_fee', 'sku' => 'deliveryset1']];
+        $this->assertEquals('deliveryset1', $oCreator->getShippingSetId($oMolliePayment));
+
+        $oMolliePayment->lines = [(object)['type' => 'physical', 'sku' => 'ART1']];
+        $this->assertNull($oCreator->getShippingSetId($oMolliePayment));
+
+        $oMolliePayment->lines = null;
+        $this->assertNull($oCreator->getShippingSetId($oMolliePayment));
+    }
+}

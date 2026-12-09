@@ -28,117 +28,6 @@
     width: 80px!important;
 }
 
-#mollieApplePayButtonDetails.apple-pay-button-with-text {
-    width: 250px;
-}
-
-#mollieApplePayButtonBasketTop, #mollieApplePayButtonBasketBottom {
-    float: right;
-    margin-right: 1em;
-    height: 34px;
-}
-
-#mollieApplePayButtonBasketTop.apple-pay-button-with-text, #mollieApplePayButtonBasketBottom.apple-pay-button-with-text {
-    height: 34px;
-}
-
-.apple-pay-button-with-text {
-    display: none;
-    cursor: pointer;
-}
-
-.apple-pay-button-with-text.active {
-    display: block;
-}
-
-@media (max-width:768px) {
-    #mollieApplePayButtonDetails.apple-pay-button-with-text {
-        width: 100%;
-    }
-
-    #mollieApplePayButtonBasketTop.apple-pay-button-with-text, #mollieApplePayButtonBasketBottom.apple-pay-button-with-text {
-        width: 100%;
-        margin-right: 0px;
-        margin-top: 5px;
-    }
-}
-
-@supports (-webkit-appearance: -apple-pay-button) {
-    .apple-pay-button-with-text {
-        display: inline-block;
-        -webkit-appearance: -apple-pay-button;
-        -apple-pay-button-type: buy;
-    }
-    .apple-pay-button-with-text > * {
-        display: none;
-    }
-    .apple-pay-button-black-with-text {
-        -apple-pay-button-style: black;
-    }
-    .apple-pay-button-white-with-text {
-        -apple-pay-button-style: white;
-    }
-    .apple-pay-button-white-with-line-with-text {
-        -apple-pay-button-style: white-outline;
-    }
-}
-
-@supports not (-webkit-appearance: -apple-pay-button) {
-    .apple-pay-button-with-text {
-        --apple-pay-scale: 1; /* (height / 32) */
-        display: inline-flex;
-        justify-content: center;
-        font-size: 12px;
-        border-radius: 5px;
-        padding: 0px;
-        box-sizing: border-box;
-        min-width: 200px;
-        min-height: 32px;
-        max-height: 64px;
-    }
-    .apple-pay-button-black-with-text {
-        background-color: black;
-        color: white;
-    }
-    .apple-pay-button-white-with-text {
-        background-color: white;
-        color: black;
-    }
-    .apple-pay-button-white-with-line-with-text {
-        background-color: white;
-        color: black;
-        border: .5px solid black;
-    }
-    .apple-pay-button-with-text.apple-pay-button-black-with-text > .logo {
-        background-image: -webkit-named-image(apple-pay-logo-white);
-        background-color: black;
-    }
-    .apple-pay-button-with-text.apple-pay-button-white-with-text > .logo {
-        background-image: -webkit-named-image(apple-pay-logo-black);
-        background-color: white;
-    }
-    .apple-pay-button-with-text.apple-pay-button-white-with-line-with-text > .logo {
-        background-image: -webkit-named-image(apple-pay-logo-black);
-        background-color: white;
-    }
-    .apple-pay-button-with-text > .text {
-        font-family: -apple-system;
-        font-size: calc(1em * var(--apple-pay-scale));
-        font-weight: 300;
-        align-self: center;
-        margin-right: calc(2px * var(--apple-pay-scale));
-    }
-    .apple-pay-button-with-text > .logo {
-        width: calc(35px * var(--scale));
-        height: 100%;
-        background-size: 100% 60%;
-        background-repeat: no-repeat;
-        background-position: 0 50%;
-        margin-left: calc(2px * var(--apple-pay-scale));
-        border: none;
-    }
-}
-
 .mollieAltLogo .mollieAltLogoLabel {
     width: 250px;
     float: left;
@@ -186,4 +75,117 @@
 
 .mollie-switch-currency .dropdown-toggle::after {
     display: none;
+}
+
+.mollie-express {
+    margin-top: 10px;
+}
+
+.mollie-express-basket {
+    float: right;
+    clear: right;
+    width: 500px;
+    max-width: 100%;
+    margin: 10px 0;
+}
+
+.mollie-express-basket[data-wallets="1"] {
+    width: 250px;
+}
+
+.mollie-express-basket[data-wallets="3"] {
+    width: 690px;
+}
+
+/* The buttons of Mollie are higher than the buttons of the shop, so the iframe of Mollie is scaled down to their height */
+@media (min-width: 769px) {
+    .mollie-express-basket .mollie-express-buttons {
+        width: 125%;
+        transform: scale(0.8);
+        transform-origin: 0 0;
+        margin-bottom: -11px; /* the scaling does not change the layout: 20% of the height of the iframe (56px) */
+    }
+}
+
+/* Left of the button for the next step (floated right by the theme) when there is enough space in the row */
+@media (min-width: 1200px) {
+    .mollie-express-basket {
+        clear: none;
+        margin: -3px 10px 0 -500px; /* the block takes no space in the column and reaches into the free space on the left, -3px aligns the buttons with the button of the shop */
+    }
+
+    .mollie-express-basket[data-wallets="1"] {
+        margin-left: -250px;
+    }
+
+    .mollie-express-basket[data-wallets="3"] {
+        margin-left: -690px;
+    }
+}
+
+/*
+ * As wide and high as the amount input and the basket button of the theme (Wave: 250px x 38px from 768px, full width below)
+ * Mollie draws the buttons with 4px space on each side in its iframe. The iframe is scaled down to 80%:
+ * 320px * 0.8 = 256px, the buttons are (320px - 8px) * 0.8 = 250px wide and start 3px (4px * 0.8) right of the iframe.
+ */
+.mollie-express-details {
+    width: 256px;
+    margin-left: -3px;
+}
+
+.mollie-express-details .mollie-express-buttons {
+    width: 320px;
+    transform: scale(0.8);
+    transform-origin: 0 0;
+    margin-bottom: -34px; /* the scaling does not change the layout: 20% of the height of the iframe (172px with 3 buttons) */
+}
+
+.mollie-express-details[data-wallets="1"] .mollie-express-buttons {
+    margin-bottom: -11px; /* 20% of 56px */
+}
+
+.mollie-express-details[data-wallets="2"] .mollie-express-buttons {
+    margin-bottom: -23px; /* 20% of 114px */
+}
+
+.mollie-express-details .mollie-express-hint {
+    padding: 0 3px;
+}
+
+/* While Mollie shows the wallet dialog the iframe is fixed and has to cover the whole window, see mollie-express.js */
+.mollie-express.mollie-express-fullscreen .mollie-express-buttons {
+    transform: none;
+}
+
+.mollie-express-error {
+    margin: 10px 0 0 0;
+    padding: 8px 10px;
+}
+
+.mollie-express-hint {
+    margin-top: 8px;
+    font-size: 0.85em;
+    line-height: 1.4;
+}
+
+@media (max-width:768px) {
+    .mollie-express-basket,
+    .mollie-express-basket[data-wallets] {
+        float: none;
+        width: 100%;
+    }
+}
+
+@media (max-width:767px) {
+    .mollie-express-details {
+        width: calc(100% + 8px);
+        margin-left: -4px;
+    }
+
+    .mollie-express-details .mollie-express-buttons,
+    .mollie-express-details[data-wallets] .mollie-express-buttons {
+        width: 100%;
+        transform: none;
+        margin-bottom: 0;
+    }
 }
