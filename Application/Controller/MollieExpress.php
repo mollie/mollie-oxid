@@ -227,6 +227,27 @@ class MollieExpress extends FrontendController
     }
 
     /**
+     * Removes the session from the sessions of the current shop session, so it is not used for the buttons again
+     *
+     * @param  ExpressSession $oExpressSession
+     * @return void
+     */
+    protected function forgetSession(ExpressSession $oExpressSession)
+    {
+        $aSessions = Registry::getSession()->getVariable(self::SESSION_CACHE_VARIABLE);
+        if (!is_array($aSessions)) {
+            return;
+        }
+
+        foreach ($aSessions as $sHash => $aSession) {
+            if ($aSession['id'] === $oExpressSession->getId()) {
+                unset($aSessions[$sHash]);
+            }
+        }
+        Registry::getSession()->setVariable(self::SESSION_CACHE_VARIABLE, $aSessions);
+    }
+
+    /**
      * Returns if the maximum number of sessions created at Mollie for the current shop session is reached
      *
      * @return bool
@@ -631,6 +652,25 @@ class MollieExpress extends FrontendController
     }
 
     /**
+     * Returns if the session is completed at Mollie, which means that the customer has paid
+     * If the payment was not completed (i.e. canceled or declined in the wallet), the session stays open at Mollie.
+     * If Mollie can not be asked, true is returned, the return then waits for the order as usual.
+     *
+     * @param  ExpressSession $oExpressSession
+     * @return bool
+     */
+    protected function isMollieSessionCompleted(ExpressSession $oExpressSession)
+    {
+        try {
+            $oMollieSession = Payment::getInstance()->loadMollieApi()->sessions->get($oExpressSession->mollieexpresssession__molliesessionid->value);
+        } catch (\Exception $oExc) {
+            Logger::logMessage('Express session '.$oExpressSession->getId().' could not be loaded from Mollie: '.$oExc->getMessage());
+            return true;
+        }
+        return $oMollieSession->status === 'completed';
+    }
+
+    /**
      * Prepares the session for the thankyou page of the Oxid core
      *
      * @param  ExpressSession $oExpressSession
@@ -645,6 +685,13 @@ class MollieExpress extends FrontendController
             $oSession->setVariable(self::SESSION_RESTORE_BASKET_VARIABLE, serialize($oSession->getBasket()));
         }
         $oOrder->mollieSetOrderBasketToSession(); // sets basket, sess_challenge and paymentid for the thankyou page
+
+        $oUser = $this->getUser();
+        if (!$oUser || $oUser->getId() !== $oOrder->oxorder__oxuserid->value) {
+            // The basket user is the order user, i.e. an existing customer account found by the email address of the
+            // wallet. The thankyou page deletes the saved basket of the basket user, so the account must not be used.
+            $oSession->getBasket()->setBasketUser($oUser ?: null);
+        }
     }
 
     /**
@@ -661,6 +708,16 @@ class MollieExpress extends FrontendController
             || hash_equals($oExpressSession->mollieexpresssession__oxsessionhash->value, $this->getShopSessionHash()) === false) {
             // Unknown session or other browser: the order is created anyway by the webhook, the details are only shown in the same shop session
             $this->redirectToBasketWithMessage('MOLLIE_EXPRESS_ORDER_PENDING');
+            return;
+        }
+
+        // A reload of the basket page must not show the buttons of this session again: a paid session can not be paid
+        // again, and the customer would pay twice if the order is not there yet
+        $this->forgetSession($oExpressSession);
+
+        if ($oExpressSession->getStatus() === ExpressSession::STATUS_OPEN && $this->isMollieSessionCompleted($oExpressSession) === false) {
+            // Not paid, so there is no need to wait for the webhook
+            $this->redirectToBasketWithMessage('MOLLIE_ERROR_ORDER_NOT_COMPLETED');
             return;
         }
 

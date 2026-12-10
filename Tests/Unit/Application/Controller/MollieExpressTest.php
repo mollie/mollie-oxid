@@ -706,13 +706,142 @@ class MollieExpressTest extends UnitTestCase
 
     /**
      * @param  string $sSessionHash
+     * @param  bool   $blMollieSessionCompleted
+     * @param  \OxidEsales\Eshop\Application\Model\User|false $oUser
      * @return MollieExpress
      */
-    protected function getReturnController($sSessionHash)
+    protected function getReturnController($sSessionHash, $blMollieSessionCompleted = true, $oUser = false)
     {
-        $oController = $this->getMockBuilder(MollieExpress::class)->setMethods(['getShopSessionHash', 'waitASecond'])->getMock();
+        $oController = $this->getMockBuilder(MollieExpress::class)->setMethods(['getShopSessionHash', 'waitASecond', 'isMollieSessionCompleted', 'getUser'])->getMock();
         $oController->method('getShopSessionHash')->willReturn($sSessionHash);
+        $oController->method('isMollieSessionCompleted')->willReturn($blMollieSessionCompleted);
+        $oController->method('getUser')->willReturn($oUser);
         return $oController;
+    }
+
+    /**
+     * Order of an existing customer account, the basket of the thankyou page belongs to this account
+     *
+     * @param  \OxidEsales\Eshop\Application\Model\User|false $oSessionUser
+     * @return \OxidEsales\Eshop\Application\Model\User basket user after handleReturn
+     */
+    protected function runHandleReturnCompletedForAccount($oSessionUser)
+    {
+        $oExpressSession = $this->createExpressSessionRow(ExpressSession::STATUS_COMPLETED, 'hash1');
+        DatabaseProvider::getDb()->execute("UPDATE mollieexpresssession SET OXORDERID = 'order123', SOURCE = 'basket' WHERE OXID = 'expresstest'");
+        $this->setRequestParams(['ref' => $oExpressSession->getReference()]);
+        $this->mockReturnRedirect('cl=thankyou', null);
+
+        $oAccount = oxNew(\OxidEsales\Eshop\Application\Model\User::class);
+        $oAccount->setId('account1');
+        $oBasket = oxNew(Basket::class);
+        $oBasket->setBasketUser($oAccount);
+        Registry::getSession()->setBasket($oBasket);
+
+        $oOrder = $this->getMockBuilder(\OxidEsales\Eshop\Application\Model\Order::class)->disableOriginalConstructor()->setMethods(['load', 'mollieSetOrderBasketToSession'])->getMock();
+        $oOrder->method('load')->willReturn(true);
+        $oOrder->oxorder__oxuserid = new Field('account1');
+        UtilsObject::setClassInstance(\OxidEsales\Eshop\Application\Model\Order::class, $oOrder);
+
+        $this->getReturnController('hash1', true, $oSessionUser)->handleReturn();
+
+        $oBasketUser = Registry::getSession()->getBasket()->getBasketUser();
+        Registry::getSession()->delBasket();
+        return $oBasketUser;
+    }
+
+    public function testHandleReturnCompletedForAccountOfOtherCustomer()
+    {
+        // The thankyou page deletes the saved basket of the basket user, the account of the email address must not be used
+        $this->assertFalse($this->runHandleReturnCompletedForAccount(false));
+    }
+
+    public function testHandleReturnCompletedForLoggedInCustomer()
+    {
+        $oUser = oxNew(\OxidEsales\Eshop\Application\Model\User::class);
+        $oUser->setId('account1');
+
+        $this->assertEquals('account1', $this->runHandleReturnCompletedForAccount($oUser)->getId());
+    }
+
+    public function testHandleReturnNotPaid()
+    {
+        $oExpressSession = $this->createExpressSessionRow(ExpressSession::STATUS_OPEN, 'hash1');
+        $this->setRequestParams(['ref' => $oExpressSession->getReference()]);
+        $this->mockReturnRedirect('cl=basket', 'MOLLIE_ERROR_ORDER_NOT_COMPLETED');
+
+        $oController = $this->getReturnController('hash1', false);
+        $oController->expects($this->never())->method('waitASecond');
+        $oController->handleReturn();
+    }
+
+    public function testHandleReturnSessionIsNotReused()
+    {
+        $oExpressSession = $this->createExpressSessionRow(ExpressSession::STATUS_OPEN, 'hash1');
+        $this->setRequestParams(['ref' => $oExpressSession->getReference()]);
+        $this->mockReturnRedirect('cl=basket', 'MOLLIE_EXPRESS_ORDER_PENDING');
+        Registry::getSession()->setVariable(MollieExpress::SESSION_CACHE_VARIABLE, [
+            'key1' => ['id' => 'expresstest', 'token' => 'token1', 'time' => time()],
+            'key2' => ['id' => 'other', 'token' => 'token2', 'time' => time()],
+        ]);
+
+        $this->getReturnController('hash1')->handleReturn();
+
+        $this->assertEquals(['key2'], array_keys(Registry::getSession()->getVariable(MollieExpress::SESSION_CACHE_VARIABLE)));
+    }
+
+    /**
+     * @param  \Mollie\Api\Resources\Session|\Exception $mResult
+     * @return bool
+     */
+    protected function runIsMollieSessionCompleted($mResult)
+    {
+        $oEndpoint = $this->getMockBuilder(\Mollie\Api\Endpoints\SessionEndpoint::class)->disableOriginalConstructor()->getMock();
+        if ($mResult instanceof \Exception) {
+            $oEndpoint->method('get')->with('sess_test')->willThrowException($mResult);
+        } else {
+            $oEndpoint->method('get')->with('sess_test')->willReturn($mResult);
+        }
+        $oApi = $this->getMockBuilder(\Mollie\Api\MollieApiClient::class)->disableOriginalConstructor()->getMock();
+        $oApi->sessions = $oEndpoint;
+        $oPaymentHelper = $this->getMockBuilder(PaymentHelper::class)->disableOriginalConstructor()->setMethods(['loadMollieApi'])->getMock();
+        $oPaymentHelper->method('loadMollieApi')->willReturn($oApi);
+        UtilsObject::setClassInstance(PaymentHelper::class, $oPaymentHelper);
+
+        $oExpressSession = new ExpressSession();
+        $oExpressSession->mollieexpresssession__molliesessionid = new Field('sess_test');
+
+        $oController = new MollieExpress();
+        $oMethod = new \ReflectionMethod($oController, 'isMollieSessionCompleted');
+        $oMethod->setAccessible(true);
+        return $oMethod->invoke($oController, $oExpressSession);
+    }
+
+    /**
+     * @param  string $sStatus
+     * @return \Mollie\Api\Resources\Session
+     */
+    protected function getMollieSession($sStatus)
+    {
+        $oMollieSession = $this->getMockBuilder(\Mollie\Api\Resources\Session::class)->disableOriginalConstructor()->getMock();
+        $oMollieSession->status = $sStatus;
+        return $oMollieSession;
+    }
+
+    public function testIsMollieSessionCompleted()
+    {
+        $this->assertTrue($this->runIsMollieSessionCompleted($this->getMollieSession('completed')));
+    }
+
+    public function testIsMollieSessionCompletedOpenSession()
+    {
+        $this->assertFalse($this->runIsMollieSessionCompleted($this->getMollieSession('open')));
+    }
+
+    public function testIsMollieSessionCompletedApiError()
+    {
+        // The return waits for the order as usual
+        $this->assertTrue($this->runIsMollieSessionCompleted(new \Mollie\Api\Exceptions\ApiException('timeout')));
     }
 
     public function testHandleReturnUnknownReference()
