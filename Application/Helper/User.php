@@ -46,7 +46,7 @@ class User
     public function splitStreet($aStreet)
     {
         $sStreetLine = $aStreet[0];
-        preg_match('#^([\w\ß[:punct:] ]+) ([0-9]{1,5}\s?[\w[:punct:]\-/]*)$#', $sStreetLine, $aMatch);
+        preg_match('#^([\pL\pN[:punct:] ]+) ([0-9]{1,5}\s?[\pL\pN[:punct:]\-/]*)$#u', $sStreetLine, $aMatch); // u: umlauts and accents
         unset($aStreet[0]);
 
         return array(

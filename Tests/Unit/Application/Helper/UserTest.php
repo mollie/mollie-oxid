@@ -131,6 +131,37 @@ class UserTest extends UnitTestCase
         $this->assertNull($result);
     }
 
+    /**
+     * @return array
+     */
+    public function splitStreetProvider()
+    {
+        return [
+            ['Hauptstrasse 5', 'Hauptstrasse', '5'],
+            ['Müllerstraße 12', 'Müllerstraße', '12'],
+            ['Am Öhrchen 3a', 'Am Öhrchen', '3a'],
+            ["Rue de l'Église 7", "Rue de l'Église", '7'],
+            ['Straße des 17. Juni 4', 'Straße des 17. Juni', '4'],
+            ['Am Ring 12-14', 'Am Ring', '12-14'],
+        ];
+    }
+
+    /**
+     * @dataProvider splitStreetProvider
+     * @param  string $sStreetLine
+     * @param  string $sExpectedStreet
+     * @param  string $sExpectedNumber
+     * @return void
+     */
+    public function testSplitStreet($sStreetLine, $sExpectedStreet, $sExpectedNumber)
+    {
+        $result = User::getInstance()->splitStreet([$sStreetLine, 'Hinterhaus']);
+
+        $this->assertSame($sExpectedStreet, $result['street']);
+        $this->assertSame($sExpectedNumber, $result['number']);
+        $this->assertSame('Hinterhaus', $result['addinfo']);
+    }
+
     public function testSplitStreetWithoutNumber()
     {
         $result = User::getInstance()->splitStreet(['10 Downing Street']);

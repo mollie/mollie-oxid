@@ -19,13 +19,18 @@ class Version20261210120000Test extends UnitTestCase
      *
      * @param  array $aOldSettings      name => value of the old Apple Pay button settings
      * @param  string|false $sConfig    CONFIG of mollieapplepay in molliepaymentconfig, false = no row
+     * @param  bool $blApplePayExists     mollieapplepay exists in oxpayments (module was installed before)
      * @return array statements and their parameters
      */
-    protected function runMigration($aOldSettings, $sConfig)
+    protected function runMigration($aOldSettings, $sConfig, $blApplePayExists = true)
     {
         $oConnection = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
         $oConnection->executeStatement('CREATE TABLE oxconfig (OXSHOPID INT, OXMODULE VARCHAR(255), OXVARNAME VARCHAR(255), OXVARVALUE TEXT)');
         $oConnection->executeStatement('CREATE TABLE molliepaymentconfig (OXID VARCHAR(32) PRIMARY KEY, API VARCHAR(32), CONFIG TEXT NOT NULL)');
+        $oConnection->executeStatement('CREATE TABLE oxpayments (OXID VARCHAR(32) PRIMARY KEY, OXACTIVE INT)');
+        if ($blApplePayExists === true) {
+            $oConnection->executeStatement("INSERT INTO oxpayments VALUES ('mollieapplepay', 0)");
+        }
         $oConnection->executeStatement("INSERT INTO oxconfig VALUES (1, 'module:molliepayment', 'blMollieExpressOnBasket', '1')");
         $oConnection->executeStatement("INSERT INTO oxconfig VALUES (1, 'module:othermodule', 'blMollieApplePayButtonOnBasket', '1')");
         foreach ($aOldSettings as $sName => $sValue) {
@@ -80,8 +85,17 @@ class Version20261210120000Test extends UnitTestCase
         $this->assertSame([], $this->runMigration(['blMollieApplePayButtonOnBasket' => '', 'blMollieApplePayButtonOnDetails' => ''], '[]'));
     }
 
+    public function testUpOldSettingsDeletedByDeactivation()
+    {
+        // Default of the old settings was active
+        $aStatements = $this->runMigration([], '[]');
+
+        $this->assertCount(1, $aStatements);
+        $this->assertSame(['express_button' => '1'], json_decode($aStatements[0][1][0], true));
+    }
+
     public function testUpNewInstallation()
     {
-        $this->assertSame([], $this->runMigration([], false));
+        $this->assertSame([], $this->runMigration([], false, false));
     }
 }
