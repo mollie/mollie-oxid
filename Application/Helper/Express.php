@@ -85,10 +85,6 @@ class Express
      */
     public function isExpressActiveForSource($sSource)
     {
-        if ($this->isWithoutBetaFeatures() === true && !Registry::getConfig()->getUser()) {
-            // Without the customer details of the wallet only logged in customers can order (address from the account)
-            return false;
-        }
         if ($sSource === ExpressSession::SOURCE_BASKET) {
             return (bool)Registry::getConfig()->getShopConfVar('blMollieExpressOnBasket');
         }
@@ -96,20 +92,6 @@ class Express
             return (bool)Registry::getConfig()->getShopConfVar('blMollieExpressOnDetails');
         }
         return false;
-    }
-
-    /**
-     * Returns if the session is created without the beta features requiredCustomerDetails and shipping
-     * Only for development as long as these features are not activated for the Mollie account.
-     * The buttons are only shown to logged in customers then, the order gets the addresses of the account and
-     * the delivery costs of the default delivery set are part of the session. Set in config.inc.php:
-     * $this->blMollieExpressWithoutBetaFeatures = true;
-     *
-     * @return bool
-     */
-    public function isWithoutBetaFeatures()
-    {
-        return (bool)Registry::getConfig()->getConfigParam('blMollieExpressWithoutBetaFeatures');
     }
 
     /**
@@ -235,7 +217,6 @@ class Express
     /**
      * Returns the amount of the basket without delivery and payment costs
      * Delivery costs are added by Mollie through the shipping options, payment costs are not supported for express payments
-     * Without the beta features there are no shipping options, so the delivery costs of the basket are included then
      *
      * @param  Basket $oBasket
      * @return double
@@ -250,7 +231,7 @@ class Express
         $dAmount = $oPrice->getBruttoPrice();
 
         $oDeliveryCost = $oBasket->getCosts('oxdelivery');
-        if ($oDeliveryCost && $this->isWithoutBetaFeatures() === false) {
+        if ($oDeliveryCost) {
             $dAmount -= $oDeliveryCost->getBruttoPrice();
         }
 

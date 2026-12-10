@@ -30,7 +30,6 @@ class ExpressTest extends UnitTestCase
         UtilsObject::resetClassInstances();
         Express::destroyInstance();
         Payment::destroyInstance();
-        $this->setConfigParam('blMollieExpressWithoutBetaFeatures', false); // may be set in config.inc.php of the dev shop
         Registry::getSession()->deleteVariable(Express::PAYMENT_METHODS_CACHE_VARIABLE);
     }
 
@@ -65,8 +64,7 @@ class ExpressTest extends UnitTestCase
         });
         Registry::set(Config::class, $oConfig);
 
-        $oExpress = $this->getMockBuilder(Express::class)->setMethods(['isWithoutBetaFeatures'])->getMock();
-        $oExpress->method('isWithoutBetaFeatures')->willReturn(false);
+        $oExpress = new Express();
 
         $this->assertTrue($oExpress->isExpressActiveForSource(ExpressSession::SOURCE_BASKET));
         $this->assertFalse($oExpress->isExpressActiveForSource(ExpressSession::SOURCE_DETAILS));
@@ -281,39 +279,6 @@ class ExpressTest extends UnitTestCase
         $oExpress = new Express();
 
         $this->assertEquals(10.00, $oExpress->getExpressAmount($oBasket));
-    }
-
-    public function testGetExpressAmountWithoutBetaFeaturesContainsDeliveryCosts()
-    {
-        $oBasket = $this->getMockBuilder(Basket::class)->disableOriginalConstructor()->setMethods(['getPrice', 'getCosts'])->getMock();
-        $oBasket->method('getPrice')->willReturn($this->getPrice(15.89));
-        $oBasket->method('getCosts')->willReturnMap([
-            ['oxdelivery', $this->getPrice(4.90)],
-            ['oxpayment', $this->getPrice(0.99)],
-        ]);
-
-        $oExpress = $this->getMockBuilder(Express::class)->setMethods(['isWithoutBetaFeatures'])->getMock();
-        $oExpress->method('isWithoutBetaFeatures')->willReturn(true);
-
-        $this->assertEquals(14.90, $oExpress->getExpressAmount($oBasket));
-    }
-
-    public function testIsExpressActiveForSourceWithoutBetaFeatures()
-    {
-        $oOriginalConfig = Registry::getConfig();
-
-        $oConfig = $this->getMockBuilder(Config::class)->disableOriginalConstructor()->setMethods(['getShopConfVar', 'getUser'])->getMock();
-        $oConfig->method('getShopConfVar')->willReturn(true);
-        $oConfig->method('getUser')->willReturnOnConsecutiveCalls(false, oxNew(\OxidEsales\Eshop\Application\Model\User::class));
-        Registry::set(Config::class, $oConfig);
-
-        $oExpress = $this->getMockBuilder(Express::class)->setMethods(['isWithoutBetaFeatures'])->getMock();
-        $oExpress->method('isWithoutBetaFeatures')->willReturn(true);
-
-        $this->assertFalse($oExpress->isExpressActiveForSource(ExpressSession::SOURCE_BASKET)); // guest
-        $this->assertTrue($oExpress->isExpressActiveForSource(ExpressSession::SOURCE_BASKET)); // logged in
-
-        Registry::set(Config::class, $oOriginalConfig);
     }
 
     public function testGetExpressAmountWithoutCosts()

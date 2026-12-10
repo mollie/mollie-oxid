@@ -720,7 +720,7 @@ class ExpressOrderCreatorTest extends UnitTestCase
         $this->assertEquals('oxidstandard', $oCreator->getShippingSetId($oMolliePayment));
 
         $oMolliePayment->lines = [(object)['type' => 'shipping_fee', 'sku' => 'deliveryset1']];
-        $this->assertEquals('deliveryset1', $oCreator->getShippingSetId($oMolliePayment));
+        $this->assertNull($oCreator->getShippingSetId($oMolliePayment)); // only the reference of the shipping option is used
 
         $oMolliePayment->lines = [(object)['type' => 'physical', 'sku' => 'ART1']];
         $this->assertNull($oCreator->getShippingSetId($oMolliePayment));

@@ -33,7 +33,6 @@ class MollieExpressTest extends UnitTestCase
         UtilsObject::resetClassInstances();
         Express::destroyInstance();
         PaymentHelper::destroyInstance();
-        $this->setConfigParam('blMollieExpressWithoutBetaFeatures', false); // may be set in config.inc.php of the dev shop
         $_SERVER['REQUEST_METHOD'] = 'POST';
         $this->sOutput = null;
 

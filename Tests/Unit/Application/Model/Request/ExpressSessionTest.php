@@ -26,7 +26,6 @@ class ExpressSessionTest extends UnitTestCase
         UtilsObject::resetClassInstances();
         Express::destroyInstance();
         PaymentHelper::destroyInstance();
-        $this->setConfigParam('blMollieExpressWithoutBetaFeatures', false); // may be set in config.inc.php of the dev shop
     }
 
     protected function tearDown(): void
@@ -182,39 +181,6 @@ class ExpressSessionTest extends UnitTestCase
         $this->assertEquals($sExpected, $aLines[0]['productUrl']);
     }
 
-    public function testGetBasketLinesWithoutBetaFeaturesAddsShippingLine()
-    {
-        $oCurrency = new \stdClass();
-        $oCurrency->name = 'EUR';
-
-        $oBasket = $this->getMockBuilder(Basket::class)->disableOriginalConstructor()->getMock();
-        $oBasket->method('getContents')->willReturn([$this->getBasketItem('shirt', 1, 10, 10)]);
-        $oBasket->method('getBasketCurrency')->willReturn($oCurrency);
-        $oBasket->method('getAdditionalServicesVatPercent')->willReturn(19);
-        $oBasket->method('getShippingId')->willReturn('oxidstandard');
-        $oBasket->method('getCosts')->willReturnCallback(function ($sName) {
-            return $sName === 'oxdelivery' ? $this->getPrice(4.90) : null;
-        });
-
-        $oDeliverySet = $this->getMockBuilder(\OxidEsales\Eshop\Application\Model\DeliverySet::class)->disableOriginalConstructor()->setMethods(['load'])->getMock();
-        $oDeliverySet->expects($this->once())->method('load')->with('oxidstandard')->willReturn(true);
-        $oDeliverySet->oxdeliveryset__oxtitle = new Field('Standard & Co');
-        UtilsObject::setClassInstance(\OxidEsales\Eshop\Application\Model\DeliverySet::class, $oDeliverySet);
-
-        $oExpress = $this->getMockBuilder(Express::class)->setMethods(['isWithoutBetaFeatures'])->getMock();
-        $oExpress->method('isWithoutBetaFeatures')->willReturn(true);
-        UtilsObject::setClassInstance(Express::class, $oExpress);
-
-        $oRequest = new ExpressSession();
-        $aLines = $oRequest->getBasketLines($oBasket, 14.90);
-
-        $this->assertCount(2, $aLines);
-        $this->assertEquals('shipping_fee', $aLines[1]['type']);
-        $this->assertEquals('oxidstandard', $aLines[1]['sku']);
-        $this->assertEquals('Standard & Co', $aLines[1]['description']);
-        $this->assertEquals('4.90', $aLines[1]['totalAmount']['value']);
-    }
-
     public function testGetBasketLinesFractionalAmount()
     {
         $oBasket = $this->getBasket([
@@ -282,8 +248,6 @@ class ExpressSessionTest extends UnitTestCase
 
     public function testGetSessionParameters()
     {
-        $this->setConfigParam('blMollieExpressWithoutBetaFeatures', false);
-
         $oBasket = $this->getBasket([
             $this->getBasketItem('shirt', 1, 10.00, 10.00),
         ]);
@@ -298,21 +262,6 @@ class ExpressSessionTest extends UnitTestCase
         $this->assertEquals(['email', 'billing-address', 'shipping-address'], $aParams['requiredCustomerDetails']);
         $this->assertStringContainsString('cl=mollieExpress&fnc=shippingCallback&ref=abc123', $aParams['shipping']['callbackUrl']);
         $this->assertNotEmpty($aParams['description']);
-    }
-
-    public function testGetSessionParametersWithoutBetaFeatures()
-    {
-        $this->setConfigParam('blMollieExpressWithoutBetaFeatures', true);
-
-        $oBasket = $this->getBasket([
-            $this->getBasketItem('shirt', 1, 10.00, 10.00),
-        ]);
-
-        $oRequest = new ExpressSession();
-        $aParams = $oRequest->getSessionParameters($oBasket, $this->getExpressSessionModel(), 10.00);
-
-        $this->assertArrayNotHasKey('requiredCustomerDetails', $aParams);
-        $this->assertArrayNotHasKey('shipping', $aParams);
     }
 
     public function testCreateSession()

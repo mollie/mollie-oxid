@@ -816,7 +816,7 @@ class Order extends Order_parent
 
         $oBillingAddress = $oUserHelper->getBillingAddressFromMolliePayment($oPayment);
         if ($oBillingAddress === false) {
-            // Only without the Mollie beta feature for customer details, the express buttons are only shown to logged in users then
+            // Mollie returned no customer details, the addresses of the account are used
             parent::_setUser($oUser);
             return;
         }

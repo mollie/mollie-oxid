@@ -205,7 +205,7 @@ class User
     /**
      * Returns the billing address of a payment of the express component
      * PayPal only returns the email address as billing address, the shipping address is used as billing address then
-     * Returns false if the payment has no billing address (without the Mollie feature for customer details)
+     * Returns false if the payment has no billing address
      *
      * @param  object $oMolliePayment
      * @return object|false

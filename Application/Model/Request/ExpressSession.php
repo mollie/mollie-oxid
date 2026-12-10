@@ -3,13 +3,11 @@
 namespace Mollie\Payment\Application\Model\Request;
 
 use Mollie\Api\Exceptions\ApiException;
-use Mollie\Payment\Application\Helper\Express;
 use Mollie\Payment\Application\Helper\Payment as PaymentHelper;
 use Mollie\Payment\Application\Model\ExpressSession as ExpressSessionModel;
 use Mollie\Payment\Application\Model\RequestLog;
 use OxidEsales\Eshop\Application\Model\Article;
 use OxidEsales\Eshop\Application\Model\Basket;
-use OxidEsales\Eshop\Application\Model\DeliverySet;
 use OxidEsales\Eshop\Core\Registry;
 
 /**
@@ -98,38 +96,6 @@ class ExpressSession extends Base
     {
         $sUrl = Registry::getUtilsUrl()->cleanUrl($oArticle->getLink(), ['force_sid', 'sid']);
         return rtrim(str_replace('&amp;', '&', $sUrl), '&?');
-    }
-
-    /**
-     * Returns the line with the delivery costs of the basket
-     * Only used without the beta feature for shipping options, otherwise Mollie adds the delivery set chosen in the wallet.
-     * The delivery set id is given as sku, so that the order is created with the same delivery set.
-     *
-     * @param  Basket $oBasket
-     * @param  string $sCurrency
-     * @return array|false
-     */
-    protected function getShippingLine(Basket $oBasket, $sCurrency)
-    {
-        $oDeliveryCost = $oBasket->getCosts('oxdelivery');
-        if (!$oDeliveryCost || $oDeliveryCost->getBruttoPrice() == 0) {
-            return false;
-        }
-
-        $sShippingSetId = $oBasket->getShippingId();
-        $oDeliverySet = oxNew(DeliverySet::class);
-        $oDeliverySet->load($sShippingSetId);
-
-        return $this->getLine(
-            $oDeliverySet->oxdeliveryset__oxtitle->rawValue,
-            $sShippingSetId,
-            'shipping_fee',
-            1,
-            $oDeliveryCost->getBruttoPrice(),
-            $oDeliveryCost->getBruttoPrice(),
-            $oDeliveryCost->getVat(),
-            $sCurrency
-        );
     }
 
     /**
@@ -223,12 +189,6 @@ class ExpressSession extends Base
         $sCurrency = $oBasket->getBasketCurrency()->name;
 
         $aLines = array_merge($this->getArticleLines($oBasket, $sCurrency), $this->getAdditionalLines($oBasket, $sCurrency));
-        if (Express::getInstance()->isWithoutBetaFeatures() === true) {
-            $aShippingLine = $this->getShippingLine($oBasket, $sCurrency);
-            if ($aShippingLine !== false) {
-                $aLines[] = $aShippingLine;
-            }
-        }
 
         $dLineSum = 0;
         foreach ($aLines as $aLine) {
@@ -262,7 +222,7 @@ class ExpressSession extends Base
      */
     public function getSessionParameters(Basket $oBasket, ExpressSessionModel $oExpressSession, $dAmount)
     {
-        $aParams = [
+        return [
             'amount' => $this->getAmountArray($dAmount, $oBasket->getBasketCurrency()->name),
             'description' => $this->getDescription(),
             'lines' => $this->getBasketLines($oBasket, $dAmount),
@@ -274,15 +234,11 @@ class ExpressSession extends Base
                 'express_ref' => $oExpressSession->getReference(),
                 'store_id' => $oExpressSession->mollieexpresssession__oxshopid->value,
             ],
-        ];
-
-        if (Express::getInstance()->isWithoutBetaFeatures() === false) {
-            $aParams['requiredCustomerDetails'] = ['email', 'billing-address', 'shipping-address'];
-            $aParams['shipping'] = [
+            'requiredCustomerDetails' => ['email', 'billing-address', 'shipping-address'],
+            'shipping' => [
                 'callbackUrl' => $this->getExpressUrl('shippingCallback', $oExpressSession),
-            ];
-        }
-        return $aParams;
+            ],
+        ];
     }
 
     /**

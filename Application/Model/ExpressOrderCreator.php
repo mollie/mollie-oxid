@@ -356,8 +356,7 @@ class ExpressOrderCreator
 
     /**
      * Returns the delivery set id of the shipping line of the payment or null if there is no shipping line
-     * With the Mollie beta feature for shipping options it is the reference of the option chosen in the wallet,
-     * without it is the sku of the shipping line added by the shop (only when there are delivery costs)
+     * It is the reference of the shipping option chosen in the wallet
      *
      * @param  \Mollie\Api\Resources\Payment $oMolliePayment
      * @return string|null
@@ -374,9 +373,6 @@ class ExpressOrderCreator
             }
             if (!empty($oLine->reference)) {
                 return $oLine->reference;
-            }
-            if (!empty($oLine->sku)) {
-                return $oLine->sku;
             }
         }
         return null;
