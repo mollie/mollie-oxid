@@ -12,7 +12,6 @@
 
     var MOLLIE_JS_URL = 'https://js.mollie.com/v2/mollie.js';
     var WALLETS = ['applepay', 'googlepay', 'paypal'];
-    var REFRESH_AFTER_MS = 12 * 60 * 1000; // a new session is created before the old one expires
     var SUBMIT_BLOCKS_REFRESH_MS = 5 * 60 * 1000;
     var DETAILS_CHANGE_DELAY_MS = 600;
 
@@ -242,7 +241,7 @@
             }
         });
 
-        this.scheduleRefresh(REFRESH_AFTER_MS);
+        this.scheduleRefresh(response.refreshIn * 1000); // a new session is created before the old one expires
     };
 
     ExpressGroup.prototype.unmount = function () {

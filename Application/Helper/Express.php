@@ -7,7 +7,11 @@ use Mollie\Payment\Application\Model\ExpressSession;
 use OxidEsales\Eshop\Application\Model\Article;
 use OxidEsales\Eshop\Application\Model\Basket;
 use OxidEsales\Eshop\Application\Model\Country;
+use OxidEsales\Eshop\Application\Model\Order;
 use OxidEsales\Eshop\Application\Model\User;
+use OxidEsales\Eshop\Core\Exception\ArticleInputException;
+use OxidEsales\Eshop\Core\Exception\NoArticleException;
+use OxidEsales\Eshop\Core\Exception\OutOfStockException;
 use OxidEsales\Eshop\Core\Field;
 use OxidEsales\Eshop\Core\Registry;
 use OxidEsales\Eshop\Core\UtilsObject;
@@ -106,16 +110,6 @@ class Express
     public function isWithoutBetaFeatures()
     {
         return (bool)Registry::getConfig()->getConfigParam('blMollieExpressWithoutBetaFeatures');
-    }
-
-    /**
-     * Returns the payment ids of the express payment methods
-     *
-     * @return array
-     */
-    public function getExpressPaymentIds()
-    {
-        return $this->aExpressPaymentIds;
     }
 
     /**
@@ -324,7 +318,70 @@ class Express
             }
         }
 
-        return $this->getArticleErrorMessage($oExpressSession);
+        $sErrorMessage = $this->getArticleErrorMessage($oExpressSession);
+        if ($sErrorMessage !== '') {
+            return $sErrorMessage;
+        }
+        return $this->getOrderErrorMessage($this->getSnapshotBasket($oExpressSession));
+    }
+
+    /**
+     * Returns the basket of the snapshot for the checks before the payment, in the session of the customer
+     *
+     * @param  ExpressSession $oExpressSession
+     * @return Basket
+     */
+    protected function getSnapshotBasket(ExpressSession $oExpressSession)
+    {
+        if ($oExpressSession->mollieexpresssession__source->value === ExpressSession::SOURCE_BASKET) {
+            return Registry::getSession()->getBasket(); // same content as the snapshot, checked before
+        }
+
+        $oUser = oxNew(User::class);
+        $sUserId = $oExpressSession->mollieexpresssession__oxuserid->value;
+        if (empty($sUserId) || $oUser->load($sUserId) === false) {
+            $oUser = $this->getTemporaryGuestUser($this->getHomeCountryId());
+        }
+        return $this->createBasketFromSnapshot($oExpressSession, $oUser, null, null, true);
+    }
+
+    /**
+     * Runs the checks of the Oxid order that are possible before the payment: stock, minimum order value and vouchers
+     * The methods of the Oxid order are used, so that modules extending them are applied to express orders as well.
+     * Delivery set, payment method and delivery address are chosen in the wallet, they are not known before the payment.
+     * Returns an error message for the customer or an empty string if the order can be placed
+     *
+     * @param  Basket $oBasket
+     * @return string
+     */
+    public function getOrderErrorMessage(Basket $oBasket)
+    {
+        $oLang = Registry::getLang();
+        $oOrder = oxNew(Order::class);
+
+        try {
+            $oOrder->validateStock($oBasket);
+        } catch (OutOfStockException $oExc) {
+            $oArticle = oxNew(Article::class);
+            $oArticle->load($oExc->getProductId());
+            return sprintf($oLang->translateString('MOLLIE_EXPRESS_OUT_OF_STOCK'), $oArticle->oxarticles__oxtitle->rawValue);
+        } catch (NoArticleException $oExc) {
+            return $oLang->translateString('ERROR_MESSAGE_ARTICLE_ARTICLE_NOT_BUYABLE');
+        } catch (ArticleInputException $oExc) {
+            return $oLang->translateString('ERROR_MESSAGE_ARTICLE_ARTICLE_NOT_BUYABLE');
+        }
+
+        if ($oOrder->validateBasket($oBasket)) {
+            $oCurrency = $oBasket->getBasketCurrency();
+            $dMinOrderPrice = Registry::getConfig()->getConfigParam('iMinOrderPrice') * $oCurrency->rate;
+            return sprintf($oLang->translateString('MOLLIE_EXPRESS_MIN_ORDER_PRICE'), $oLang->formatCurrency($dMinOrderPrice, $oCurrency).' '.$oCurrency->sign);
+        }
+
+        if ($oOrder->validateVouchers($oBasket)) {
+            return $oLang->translateString('MOLLIE_EXPRESS_VOUCHER_USED');
+        }
+
+        return '';
     }
 
     /**
@@ -354,6 +411,24 @@ class Express
             }
         }
         return '';
+    }
+
+    /**
+     * Returns if the articles of the express session can be checked in a request without the session of the customer
+     * (shipping callback). With basket reservations the articles in the basket of the customer are reserved for him,
+     * they are taken from the stock while they are in the basket. Without his session the reserved articles are missing,
+     * so the check would fail for the last articles in stock. The articles are checked in the session of the customer
+     * before the payment starts (validateSubmit).
+     *
+     * @param  ExpressSession $oExpressSession
+     * @return bool
+     */
+    public function canCheckArticlesWithoutCustomerSession(ExpressSession $oExpressSession)
+    {
+        if ($oExpressSession->mollieexpresssession__source->value !== ExpressSession::SOURCE_BASKET) {
+            return true; // the article of the details page is not in the basket, so it is not reserved
+        }
+        return !Registry::getConfig()->getConfigParam('blPsBasketReservationEnabled');
     }
 
     /**
@@ -423,15 +498,23 @@ class Express
      */
     public function createGuestBasket($aSnapshot)
     {
-        $sCountryId = '';
-        $aHomeCountries = (array)Registry::getConfig()->getConfigParam('aHomeCountry');
-        if (!empty($aHomeCountries)) {
-            $sCountryId = reset($aHomeCountries);
-        }
-
         $oExpressSession = oxNew(ExpressSession::class); // only as container of the snapshot, it is not saved
         $oExpressSession->setSnapshot($aSnapshot);
-        return $this->createBasketFromSnapshot($oExpressSession, $this->getTemporaryGuestUser($sCountryId));
+        return $this->createBasketFromSnapshot($oExpressSession, $this->getTemporaryGuestUser($this->getHomeCountryId()));
+    }
+
+    /**
+     * Returns the first home country of the shop
+     *
+     * @return string
+     */
+    protected function getHomeCountryId()
+    {
+        $aHomeCountries = (array)Registry::getConfig()->getConfigParam('aHomeCountry');
+        if (empty($aHomeCountries)) {
+            return '';
+        }
+        return reset($aHomeCountries);
     }
 
     /**
@@ -469,13 +552,19 @@ class Express
      * Creates a basket with the articles, vouchers and gift card of the snapshot
      * The basket is not saved and does not change the basket of the shop session
      *
+     * The stock is not checked for this basket by default: The articles are checked separately in the session of the
+     * customer (createSession, validateSubmit). The basket is also created in requests without the session of the
+     * customer (shipping callback, webhook), which do not see the articles reserved for the basket of the customer.
+     * After the payment the order has to be created even if an article is not in stock anymore.
+     *
      * @param  ExpressSession $oExpressSession
      * @param  User $oUser
      * @param  string|null $sPaymentId     payment for the order
      * @param  string|null $sShippingSetId delivery set for the order, null = default delivery set of the shop
+     * @param  bool        $blCheckStock   true for the checks in the session of the customer before the payment
      * @return Basket
      */
-    public function createBasketFromSnapshot(ExpressSession $oExpressSession, User $oUser, $sPaymentId = null, $sShippingSetId = null)
+    public function createBasketFromSnapshot(ExpressSession $oExpressSession, User $oUser, $sPaymentId = null, $sShippingSetId = null, $blCheckStock = false)
     {
         $aSnapshot = $oExpressSession->getSnapshot();
 
@@ -489,34 +578,45 @@ class Express
             $oBasket->setShipping($sShippingSetId);
         }
 
-        if (!empty($aSnapshot['articles'])) {
-            foreach ($aSnapshot['articles'] as $aArticle) {
-                $aSel = empty($aArticle['sel']) ? null : $aArticle['sel'];
-                $aPersParam = empty($aArticle['persparam']) ? null : $aArticle['persparam'];
-                $oBasketItem = $oBasket->addToBasket($aArticle['id'], $aArticle['amount'], $aSel, $aPersParam);
-                if ($oBasketItem && !empty($aArticle['wrapping'])) {
-                    $oBasketItem->setWrapping($aArticle['wrapping']);
+        // Oxid checks the stock when an article is added and also hides or blocks articles without stock (stock flags
+        // "offline" and "not orderable" when sold out). Both is skipped while the stock is switched off.
+        $oConfig = Registry::getConfig();
+        $mUseStock = $oConfig->getConfigParam('blUseStock');
+        if ($blCheckStock === false) {
+            $oConfig->setConfigParam('blUseStock', false);
+        }
+        try {
+            if (!empty($aSnapshot['articles'])) {
+                foreach ($aSnapshot['articles'] as $aArticle) {
+                    $aSel = empty($aArticle['sel']) ? null : $aArticle['sel'];
+                    $aPersParam = empty($aArticle['persparam']) ? null : $aArticle['persparam'];
+                    $oBasketItem = $oBasket->addToBasket($aArticle['id'], $aArticle['amount'], $aSel, $aPersParam);
+                    if ($oBasketItem && !empty($aArticle['wrapping'])) {
+                        $oBasketItem->setWrapping($aArticle['wrapping']);
+                    }
                 }
             }
-        }
-        Registry::getSession()->deleteVariable('blAddedNewItem');
+            Registry::getSession()->deleteVariable('blAddedNewItem');
 
-        if (!empty($aSnapshot['vouchers'])) {
-            // The vouchers are still reserved by the basket of the customer, so the availability check would drop them.
-            // They were checked when they were added to the basket and before the payment (validateSubmit).
-            // Without the check the vouchers are loaded by their id.
-            $oBasket->setSkipVouchersChecking(true);
-            foreach ($aSnapshot['vouchers'] as $sVoucherId) {
-                $oBasket->addVoucher($sVoucherId);
+            if (!empty($aSnapshot['vouchers'])) {
+                // The vouchers are still reserved by the basket of the customer, so the availability check would drop them.
+                // They were checked when they were added to the basket and before the payment (validateSubmit).
+                // Without the check the vouchers are loaded by their id.
+                $oBasket->setSkipVouchersChecking(true);
+                foreach ($aSnapshot['vouchers'] as $sVoucherId) {
+                    $oBasket->addVoucher($sVoucherId);
+                }
             }
-        }
 
-        if (!empty($aSnapshot['card']['id'])) {
-            $oBasket->setCardId($aSnapshot['card']['id']);
-            $oBasket->setCardMessage($aSnapshot['card']['message']);
-        }
+            if (!empty($aSnapshot['card']['id'])) {
+                $oBasket->setCardId($aSnapshot['card']['id']);
+                $oBasket->setCardMessage($aSnapshot['card']['message']);
+            }
 
-        $oBasket->calculateBasket(true);
+            $oBasket->calculateBasket(true);
+        } finally {
+            $oConfig->setConfigParam('blUseStock', $mUseStock);
+        }
 
         return $oBasket;
     }
@@ -539,11 +639,18 @@ class Express
             return $aOptions;
         }
 
+        // The wallet chosen by the customer is not known here, so the delivery sets of all wallets offered for the
+        // session are returned (same check as in createSession, without the request to Mollie)
+        $aWallets = $this->getAvailableWallets($oExpressSession->mollieexpresssession__amount->value, $oExpressSession->mollieexpresssession__oxcurrency->value, false);
+        if (empty($aWallets)) {
+            return $aOptions;
+        }
+
         $oUser = $this->getShippingUser($oExpressSession, $sCountryId, $aAddress);
         $oBasket = $this->createBasketFromSnapshot($oExpressSession, $oUser);
         $sCurrency = $oBasket->getBasketCurrency()->name;
 
-        $aDeliveryMethods = DeliverySet::getInstance()->getDeliveryMethods($oUser, $oBasket, $this->getExpressPaymentIds());
+        $aDeliveryMethods = DeliverySet::getInstance()->getDeliveryMethods($oUser, $oBasket, $aWallets);
         foreach ($aDeliveryMethods as $aDeliveryMethod) {
             if (count($aOptions) >= self::MAX_SHIPPING_OPTIONS) {
                 break;

@@ -11,7 +11,10 @@ use Mollie\Payment\Application\Model\Payment\PayPal;
 use OxidEsales\Eshop\Application\Model\Article;
 use OxidEsales\Eshop\Application\Model\Basket;
 use OxidEsales\Eshop\Application\Model\BasketItem;
+use OxidEsales\Eshop\Application\Model\Order;
 use OxidEsales\Eshop\Core\Config;
+use OxidEsales\Eshop\Core\Exception\NoArticleException;
+use OxidEsales\Eshop\Core\Exception\OutOfStockException;
 use OxidEsales\Eshop\Core\Field;
 use OxidEsales\Eshop\Core\Price;
 use OxidEsales\Eshop\Core\Registry;
@@ -387,13 +390,109 @@ class ExpressTest extends UnitTestCase
         UtilsObject::setClassInstance(Article::class, $oArticle);
     }
 
+    /**
+     * @param  string $sOrderErrorMessage
+     * @return Express
+     */
+    protected function getExpressWithOrderCheck($sOrderErrorMessage)
+    {
+        $oBasket = $this->getMockBuilder(Basket::class)->disableOriginalConstructor()->getMock();
+
+        $oExpress = $this->getMockBuilder(Express::class)->setMethods(['getSnapshotBasket', 'getOrderErrorMessage'])->getMock();
+        $oExpress->method('getSnapshotBasket')->willReturn($oBasket);
+        $oExpress->method('getOrderErrorMessage')->with($oBasket)->willReturn($sOrderErrorMessage);
+        return $oExpress;
+    }
+
     public function testGetSnapshotErrorMessage()
     {
         $this->mockArticle(true, true, true);
 
-        $oExpress = new Express();
+        $oExpress = $this->getExpressWithOrderCheck('');
 
         $this->assertEquals('', $oExpress->getSnapshotErrorMessage($this->getExpressSession(ExpressSession::SOURCE_DETAILS)));
+    }
+
+    public function testGetSnapshotErrorMessageOrderCanNotBePlaced()
+    {
+        $this->mockArticle(true, true, true);
+
+        $oExpress = $this->getExpressWithOrderCheck('The minimum order value has not been reached');
+
+        $this->assertEquals('The minimum order value has not been reached', $oExpress->getSnapshotErrorMessage($this->getExpressSession(ExpressSession::SOURCE_DETAILS)));
+    }
+
+    /**
+     * @param  mixed $mStockResult exception thrown by validateStock or null
+     * @param  mixed $mBasketResult
+     * @param  mixed $mVoucherResult
+     * @return void
+     */
+    protected function mockOrderChecks($mStockResult, $mBasketResult, $mVoucherResult)
+    {
+        $oOrder = $this->getMockBuilder(Order::class)->disableOriginalConstructor()->setMethods(['validateStock', 'validateBasket', 'validateVouchers'])->getMock();
+        if ($mStockResult instanceof \Exception) {
+            $oOrder->method('validateStock')->willThrowException($mStockResult);
+        }
+        $oOrder->method('validateBasket')->willReturn($mBasketResult);
+        $oOrder->method('validateVouchers')->willReturn($mVoucherResult);
+        UtilsObject::setClassInstance(Order::class, $oOrder);
+    }
+
+    /**
+     * @return Basket
+     */
+    protected function getBasketWithCurrency()
+    {
+        $oBasket = $this->getMockBuilder(Basket::class)->disableOriginalConstructor()->setMethods(['getBasketCurrency'])->getMock();
+        $oBasket->method('getBasketCurrency')->willReturn(Registry::getConfig()->getActShopCurrencyObject());
+        return $oBasket;
+    }
+
+    public function testGetOrderErrorMessage()
+    {
+        $this->mockOrderChecks(null, null, null);
+
+        $this->assertEquals('', (new Express())->getOrderErrorMessage($this->getBasketWithCurrency()));
+    }
+
+    public function testGetOrderErrorMessageOutOfStock()
+    {
+        $this->mockArticle(true, true, true);
+        $oException = new OutOfStockException('ERROR_MESSAGE_OUTOFSTOCK_OUTOFSTOCK');
+        $oException->setProductId('art1');
+        $this->mockOrderChecks($oException, null, null);
+
+        $sExpected = sprintf(Registry::getLang()->translateString('MOLLIE_EXPRESS_OUT_OF_STOCK'), 'Shirt');
+        $this->assertEquals($sExpected, (new Express())->getOrderErrorMessage($this->getBasketWithCurrency()));
+    }
+
+    public function testGetOrderErrorMessageArticleNotAvailable()
+    {
+        $this->mockOrderChecks(new NoArticleException('ERROR_MESSAGE_ARTICLE_ARTICLE_DOES_NOT_EXIST'), null, null);
+
+        $sExpected = Registry::getLang()->translateString('ERROR_MESSAGE_ARTICLE_ARTICLE_NOT_BUYABLE');
+        $this->assertEquals($sExpected, (new Express())->getOrderErrorMessage($this->getBasketWithCurrency()));
+    }
+
+    public function testGetOrderErrorMessageBelowMinOrderPrice()
+    {
+        $this->setConfigParam('iMinOrderPrice', 20);
+        $this->mockOrderChecks(null, Order::ORDER_STATE_BELOWMINPRICE, null);
+
+        $oLang = Registry::getLang();
+        $oCurrency = Registry::getConfig()->getActShopCurrencyObject();
+        $sExpected = sprintf($oLang->translateString('MOLLIE_EXPRESS_MIN_ORDER_PRICE'), $oLang->formatCurrency(20 * $oCurrency->rate, $oCurrency).' '.$oCurrency->sign);
+        $this->assertEquals($sExpected, (new Express())->getOrderErrorMessage($this->getBasketWithCurrency()));
+        $this->assertStringContainsString('20', $sExpected);
+    }
+
+    public function testGetOrderErrorMessageVoucherUsed()
+    {
+        $this->mockOrderChecks(null, null, Order::ORDER_STATE_VOUCHERERROR);
+
+        $sExpected = Registry::getLang()->translateString('MOLLIE_EXPRESS_VOUCHER_USED');
+        $this->assertEquals($sExpected, (new Express())->getOrderErrorMessage($this->getBasketWithCurrency()));
     }
 
     public function testGetSnapshotErrorMessageNotBuyable()
@@ -474,8 +573,22 @@ class ExpressTest extends UnitTestCase
         $this->assertEquals('GBP', $sCurrency);
     }
 
+    public function testCanCheckArticlesWithoutCustomerSession()
+    {
+        $oExpress = new Express();
+
+        $this->setConfigParam('blPsBasketReservationEnabled', false);
+        $this->assertTrue($oExpress->canCheckArticlesWithoutCustomerSession($this->getExpressSession(ExpressSession::SOURCE_BASKET)));
+        $this->assertTrue($oExpress->canCheckArticlesWithoutCustomerSession($this->getExpressSession(ExpressSession::SOURCE_DETAILS)));
+
+        $this->setConfigParam('blPsBasketReservationEnabled', true);
+        $this->assertFalse($oExpress->canCheckArticlesWithoutCustomerSession($this->getExpressSession(ExpressSession::SOURCE_BASKET)));
+        $this->assertTrue($oExpress->canCheckArticlesWithoutCustomerSession($this->getExpressSession(ExpressSession::SOURCE_DETAILS)));
+    }
+
     public function testCreateBasketFromSnapshot()
     {
+        $this->setConfigParam('blUseStock', true);
         $oUser = $this->getMockBuilder(\OxidEsales\Eshop\Application\Model\User::class)->disableOriginalConstructor()->getMock();
 
         $oBasketItem = $this->getMockBuilder(BasketItem::class)->disableOriginalConstructor()->getMock();
@@ -492,7 +605,10 @@ class ExpressTest extends UnitTestCase
         $oBasket->expects($this->once())->method('addVoucher')->with('voucherid');
         $oBasket->expects($this->once())->method('setCardId')->with('card1');
         $oBasket->expects($this->once())->method('setCardMessage')->with('Happy birthday');
-        $oBasket->expects($this->once())->method('calculateBasket')->with(true);
+        $mUseStockInCalculation = null;
+        $oBasket->expects($this->once())->method('calculateBasket')->with(true)->willReturnCallback(function () use (&$mUseStockInCalculation) {
+            $mUseStockInCalculation = Registry::getConfig()->getConfigParam('blUseStock');
+        });
         UtilsObject::setClassInstance(Basket::class, $oBasket);
 
         $oExpressSession = new ExpressSession();
@@ -508,6 +624,44 @@ class ExpressTest extends UnitTestCase
         $oExpress = new Express();
 
         $this->assertSame($oBasket, $oExpress->createBasketFromSnapshot($oExpressSession, $oUser));
+        $this->assertFalse($mUseStockInCalculation); // no stock check for the snapshot basket
+        $this->assertTrue(Registry::getConfig()->getConfigParam('blUseStock'));
+    }
+
+    public function testCreateBasketFromSnapshotWithStockCheck()
+    {
+        $this->setConfigParam('blUseStock', true);
+        $oUser = $this->getMockBuilder(\OxidEsales\Eshop\Application\Model\User::class)->disableOriginalConstructor()->getMock();
+
+        $oBasket = $this->getMockBuilder(Basket::class)->disableOriginalConstructor()->getMock();
+        $mUseStockInCalculation = null;
+        $oBasket->method('calculateBasket')->willReturnCallback(function () use (&$mUseStockInCalculation) {
+            $mUseStockInCalculation = Registry::getConfig()->getConfigParam('blUseStock');
+        });
+        UtilsObject::setClassInstance(Basket::class, $oBasket);
+
+        (new Express())->createBasketFromSnapshot($this->getExpressSession(ExpressSession::SOURCE_DETAILS), $oUser, null, null, true);
+
+        $this->assertTrue($mUseStockInCalculation);
+    }
+
+    public function testCreateBasketFromSnapshotExceptionRestoresStockUsage()
+    {
+        $this->setConfigParam('blUseStock', true);
+        $oUser = $this->getMockBuilder(\OxidEsales\Eshop\Application\Model\User::class)->disableOriginalConstructor()->getMock();
+
+        $oBasket = $this->getMockBuilder(Basket::class)->disableOriginalConstructor()->getMock();
+        $oBasket->method('addToBasket')->willThrowException(new \OxidEsales\Eshop\Core\Exception\NoArticleException('Article not found'));
+        UtilsObject::setClassInstance(Basket::class, $oBasket);
+
+        $oExpress = new Express();
+
+        try {
+            $oExpress->createBasketFromSnapshot($this->getExpressSession(ExpressSession::SOURCE_BASKET), $oUser);
+            $this->fail('Exception expected');
+        } catch (\OxidEsales\Eshop\Core\Exception\NoArticleException $oExc) {
+            $this->assertTrue(Registry::getConfig()->getConfigParam('blUseStock'));
+        }
     }
 
     public function testCreateBasketFromSnapshotWithPaymentAndShipping()
@@ -539,6 +693,25 @@ class ExpressTest extends UnitTestCase
         $this->assertEquals([], $oExpress->getShippingOptions($oExpressSession, []));
     }
 
+    public function testGetShippingOptionsNoExpressButtons()
+    {
+        $oDeliverySet = $this->getMockBuilder(\Mollie\Payment\Application\Helper\DeliverySet::class)->disableOriginalConstructor()->getMock();
+        $oDeliverySet->expects($this->never())->method('getDeliveryMethods');
+        UtilsObject::setClassInstance(\Mollie\Payment\Application\Helper\DeliverySet::class, $oDeliverySet);
+        \Mollie\Payment\Application\Helper\DeliverySet::destroyInstance();
+
+        $oExpress = $this->getMockBuilder(Express::class)->setMethods(['createBasketFromSnapshot', 'getAvailableWallets'])->getMock();
+        $oExpress->method('getAvailableWallets')->willReturn([]);
+        $oExpress->expects($this->never())->method('createBasketFromSnapshot');
+
+        $aAddress = ['postalCode' => '80331', 'city' => 'München', 'region' => 'Bayern', 'country' => 'DE'];
+        $aOptions = $oExpress->getShippingOptions($this->getExpressSession(ExpressSession::SOURCE_BASKET), $aAddress);
+
+        \Mollie\Payment\Application\Helper\DeliverySet::destroyInstance();
+
+        $this->assertEquals([], $aOptions);
+    }
+
     public function testGetShippingOptions()
     {
         $oCurrency = new \stdClass();
@@ -552,6 +725,8 @@ class ExpressTest extends UnitTestCase
             $aDeliveryMethods[] = ['label' => 'Delivery '.$i, 'detail' => '', 'amount' => 3.9, 'identifier' => 'set'.$i];
         }
 
+        $aWallets = ['applepay' => 'mollieapplepay', 'paypal' => 'molliepaypal']; // Google Pay is no express button
+
         $oDeliverySet = $this->getMockBuilder(\Mollie\Payment\Application\Helper\DeliverySet::class)->disableOriginalConstructor()->getMock();
         $oDeliverySet->expects($this->once())
             ->method('getDeliveryMethods')
@@ -560,17 +735,22 @@ class ExpressTest extends UnitTestCase
                     return $oUser->oxuser__oxzip->value === '80331' && $oUser->oxuser__oxcity->value === 'München' && !empty($oUser->oxuser__oxcountryid->value);
                 }),
                 $oBasket,
-                ['mollieapplepay', 'molliegooglepay', 'molliepaypal']
+                $aWallets
             )
             ->willReturn($aDeliveryMethods);
         UtilsObject::setClassInstance(\Mollie\Payment\Application\Helper\DeliverySet::class, $oDeliverySet);
         \Mollie\Payment\Application\Helper\DeliverySet::destroyInstance();
 
-        $oExpress = $this->getMockBuilder(Express::class)->setMethods(['createBasketFromSnapshot'])->getMock();
+        $oExpress = $this->getMockBuilder(Express::class)->setMethods(['createBasketFromSnapshot', 'getAvailableWallets'])->getMock();
         $oExpress->method('createBasketFromSnapshot')->willReturn($oBasket);
+        $oExpress->expects($this->once())->method('getAvailableWallets')->with(25.5, 'EUR', false)->willReturn($aWallets);
+
+        $oExpressSession = $this->getExpressSession(ExpressSession::SOURCE_BASKET);
+        $oExpressSession->mollieexpresssession__amount = new Field(25.5);
+        $oExpressSession->mollieexpresssession__oxcurrency = new Field('EUR');
 
         $aAddress = ['postalCode' => '80331', 'city' => 'München', 'region' => 'Bayern', 'country' => 'DE'];
-        $aOptions = $oExpress->getShippingOptions($this->getExpressSession(ExpressSession::SOURCE_BASKET), $aAddress);
+        $aOptions = $oExpress->getShippingOptions($oExpressSession, $aAddress);
 
         \Mollie\Payment\Application\Helper\DeliverySet::destroyInstance();
 

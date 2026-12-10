@@ -3,6 +3,7 @@
 namespace Mollie\Payment\extend\Application\Model;
 
 use Mollie\Payment\Application\Model\Cronjob\FinishOrders;
+use Mollie\Payment\Application\Model\ExpressOrderCreator;
 
 class BasketItem extends BasketItem_parent
 {
@@ -40,6 +41,10 @@ class BasketItem extends BasketItem_parent
         if (FinishOrders::mollieIsFinishingOrder() === true) {
             // We don't need to check product when finishing order - item was already bought and buyability was checked
             // Order emails may be incomplete - with missing products - when $blCheckProduct is true
+            $blCheckProduct = false;
+        }
+        if (ExpressOrderCreator::isCreatingOrder() === true) {
+            // Express orders are created after the payment, the articles were checked before the payment started
             $blCheckProduct = false;
         }
         return parent::getArticle($blCheckProduct, $sProductId, $blDisableLazyLoading);

@@ -29,12 +29,19 @@ class MollieExpress extends FrontendController
     const SESSION_REUSE_SECONDS = 600;
 
     /**
+     * The browser creates a new session this time after the session was created at Mollie (sessions expire after 15 minutes)
+     */
+    const SESSION_REFRESH_SECONDS = 720;
+
+    /**
      * Session variable for the sessions created in the current shop session
      */
     const SESSION_CACHE_VARIABLE = 'mollieExpressSessions';
 
     /**
      * At most this number of sessions is created at Mollie for one shop session within NEW_SESSIONS_SECONDS
+     * Guards against repeated requests from the page, i.e. a loop in the browser. A general limit for requests
+     * to the shop has to be set in the web server.
      */
     const MAX_NEW_SESSIONS = 30;
 
@@ -162,6 +169,8 @@ class MollieExpress extends FrontendController
 
     /**
      * Returns a still usable session of the current shop session for the same basket
+     * The session id changes on login, the session variables are kept. validateSubmit and handleReturn only accept
+     * sessions of the current session id, so a session created with another session id is not reused.
      *
      * @param  string $sCacheKey
      * @return array|false
@@ -179,7 +188,9 @@ class MollieExpress extends FrontendController
         }
 
         $oExpressSession = oxNew(ExpressSession::class);
-        if ($oExpressSession->load($aSession['id']) === false || $oExpressSession->getStatus() !== ExpressSession::STATUS_OPEN) {
+        if ($oExpressSession->load($aSession['id']) === false || $oExpressSession->getStatus() !== ExpressSession::STATUS_OPEN
+            || hash_equals($oExpressSession->mollieexpresssession__oxsessionhash->value, $this->getShopSessionHash()) === false
+        ) {
             return false;
         }
         return $aSession;
@@ -226,7 +237,7 @@ class MollieExpress extends FrontendController
     }
 
     /**
-     * Remembers the creation of a session at Mollie in the shop session
+     * Remembers a request to create a session at Mollie in the shop session
      *
      * @return void
      */
@@ -266,7 +277,7 @@ class MollieExpress extends FrontendController
      * @param  array  $aSnapshot
      * @param  double $dAmount
      * @param  string $sCacheKey
-     * @return array with keys id and token
+     * @return array with keys id, token and time
      */
     protected function createExpressSession(Basket $oBasket, $sSource, $aSnapshot, $dAmount, $sCacheKey)
     {
@@ -305,6 +316,7 @@ class MollieExpress extends FrontendController
         return [
             'id' => $oExpressSession->getId(),
             'token' => $oMollieSession->clientAccessToken,
+            'time' => time(),
         ];
     }
 
@@ -338,7 +350,8 @@ class MollieExpress extends FrontendController
     /**
      * Ajax controller function: creates a Mollie checkout session for the express component
      * Request parameters: source (basket|details), for details also aid, am, sel, persparam
-     * Response: success, id and stoken (for validateSubmit), clientAccessToken, locale, wallets (wallet codes that may be shown)
+     * Response: success, id and stoken (for validateSubmit), clientAccessToken, refreshIn (seconds until the browser
+     * creates a new session), locale, wallets (wallet codes that may be shown)
      *
      * @return void
      */
@@ -364,7 +377,8 @@ class MollieExpress extends FrontendController
             }
 
             $oBasket = $this->getExpressBasket($sSource);
-            if ($oBasket->getProductsCount() == 0) {
+            if ($oBasket->getProductsCount() == 0 || Express::getInstance()->getOrderErrorMessage($oBasket) !== '') {
+                // i.e. below the minimum order value: the buttons are not shown, the shop shows its own message in the basket
                 $this->sendJsonResponse($aResponse);
                 return;
             }
@@ -389,8 +403,8 @@ class MollieExpress extends FrontendController
                     $this->sendJsonResponse($aResponse);
                     return;
                 }
+                $this->rememberNewSession(); // before the request to Mollie, so failed requests count as well
                 $aSession = $this->createExpressSession($oBasket, $sSource, $aSnapshot, $dAmount, $sCacheKey);
-                $this->rememberNewSession();
             }
 
             $aResponse = [
@@ -398,6 +412,7 @@ class MollieExpress extends FrontendController
                 'id' => $aSession['id'],
                 'stoken' => Registry::getSession()->getSessionChallengeToken(),
                 'clientAccessToken' => $aSession['token'],
+                'refreshIn' => self::SESSION_REFRESH_SECONDS - (time() - $aSession['time']), // a reused session is older
                 'locale' => $this->getJsLocale(),
                 'wallets' => array_keys($aWallets),
             ];
@@ -542,7 +557,9 @@ class MollieExpress extends FrontendController
         $iStatusCode = 200;
         try {
             Express::getInstance()->setShopContext($oExpressSession);
-            if (Express::getInstance()->getArticleErrorMessage($oExpressSession) !== '') {
+            if (Express::getInstance()->canCheckArticlesWithoutCustomerSession($oExpressSession) === true
+                && Express::getInstance()->getArticleErrorMessage($oExpressSession) !== ''
+            ) {
                 // Mollie calls this before the submit event, so the wallet can only show that there is no delivery.
                 // The customer gets the message of the shop when the wallet is closed (see mollie-express.js).
                 $iStatusCode = 422;
