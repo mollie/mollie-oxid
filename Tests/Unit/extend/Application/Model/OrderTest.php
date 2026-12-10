@@ -1134,22 +1134,17 @@ class OrderTest extends UnitTestCase
         $this->assertEmpty($oOrder->oxorder__oxdelstreet->value);
     }
 
-    public function testSetUserExpressWithoutAddressUsesAccount()
+    public function testSetUserExpressWithoutAddress()
     {
         $oPayment = $this->getExpressPayment(false);
         $oPayment->billingAddress = null;
         $oPayment->shippingAddress = null;
 
-        $oUser = oxNew(User::class);
-        $oUser->load('oxdefaultadmin');
-
         $oOrder = oxNew($this->getProxyClassName(\Mollie\Payment\extend\Application\Model\Order::class));
         $oOrder->mollieSetExpressPayment($oPayment);
-        $oOrder->_setUser($oUser);
 
-        $this->assertEquals('oxdefaultadmin', $oOrder->oxorder__oxuserid->value);
-        $this->assertEquals($oUser->oxuser__oxusername->value, $oOrder->oxorder__oxbillemail->value);
-        $this->assertEquals($oUser->oxuser__oxstreet->value, $oOrder->oxorder__oxbillstreet->value);
+        $this->expectException(\Exception::class);
+        $oOrder->_setUser(oxNew(User::class));
     }
 
     public function testExecutePaymentExpress()

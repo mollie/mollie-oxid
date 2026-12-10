@@ -207,7 +207,12 @@ class ExpressOrderCreator
             }
             $blProblem = true;
         }
-        if ($this->isPaymentAllowed($sPaymentId, $sShippingSetId, $oBasket, $oBasketUser) === false) {
+        if ($sShippingSetId === null) {
+            // Mollie adds the shipping option chosen in the wallet as shipping line, the basket was calculated with
+            // the default delivery set of the shop
+            Logger::logMessage('Express order '.$oOrder->oxorder__oxordernr->value.': the payment has no delivery set');
+            $blProblem = true;
+        } elseif ($this->isPaymentAllowed($sPaymentId, $sShippingSetId, $oBasket, $oBasketUser) === false) {
             // The wallet offers the delivery sets of all express buttons, the payment method chosen in the
             // wallet may not be assigned to the chosen delivery set, the user groups or the country
             Logger::logMessage('Express order '.$oOrder->oxorder__oxordernr->value.': payment method '.$sPaymentId.' is not allowed for delivery set '.$sShippingSetId.' and this customer');
@@ -268,18 +273,14 @@ class ExpressOrderCreator
      * Returns if the payment method is allowed for the delivery set, the user groups and the country of the user,
      * like in the payment list of the regular checkout
      *
-     * @param  string      $sPaymentId
-     * @param  string|null $sShippingSetId
+     * @param  string $sPaymentId
+     * @param  string $sShippingSetId
      * @param  \OxidEsales\Eshop\Application\Model\Basket $oBasket
-     * @param  User        $oUser
+     * @param  User   $oUser
      * @return bool
      */
     protected function isPaymentAllowed($sPaymentId, $sShippingSetId, $oBasket, User $oUser)
     {
-        if ($sShippingSetId === null) { // no delivery set chosen in the wallet (without the Mollie beta features)
-            return true;
-        }
-
         $oPaymentList = oxNew(PaymentList::class);
         $aPayments = $oPaymentList->getPaymentList($sShippingSetId, $oBasket->getPrice()->getBruttoPrice(), $oUser);
         return isset($aPayments[$sPaymentId]);
@@ -287,10 +288,10 @@ class ExpressOrderCreator
 
     /**
      * Returns the shipping address of the payment, the billing address if there is no separate shipping address
-     * Returns false if the payment has no address, which is the case without the Mollie beta feature for customer details
      *
      * @param  \Mollie\Api\Resources\Payment $oMolliePayment
-     * @return object|false
+     * @return object
+     * @throws \Exception
      */
     protected function getShippingAddress($oMolliePayment)
     {
@@ -300,7 +301,7 @@ class ExpressOrderCreator
         if (!empty($oMolliePayment->billingAddress)) {
             return $oMolliePayment->billingAddress;
         }
-        return false;
+        throw new \Exception('Payment has no address');
     }
 
     /**
@@ -316,14 +317,6 @@ class ExpressOrderCreator
     protected function getBasketUser(ExpressSession $oExpressSession, $oMolliePayment)
     {
         $oAddress = $this->getShippingAddress($oMolliePayment);
-        if ($oAddress === false) {
-            $oUser = oxNew(User::class);
-            if ($oUser->load($oExpressSession->mollieexpresssession__oxuserid->value) === false) {
-                throw new \Exception('Payment has no address');
-            }
-            return $oUser;
-        }
-
         $sCountryId = oxNew(Country::class)->getIdByCode(isset($oAddress->country) ? $oAddress->country : '');
         return Express::getInstance()->getShippingUser($oExpressSession, $sCountryId, (array)$oAddress);
     }

@@ -808,6 +808,7 @@ class Order extends Order_parent
      *
      * @param  \OxidEsales\Eshop\Application\Model\User $oUser
      * @return void
+     * @throws \Exception
      */
     protected function mollieSetExpressUser($oUser)
     {
@@ -816,9 +817,7 @@ class Order extends Order_parent
 
         $oBillingAddress = $oUserHelper->getBillingAddressFromMolliePayment($oPayment);
         if ($oBillingAddress === false) {
-            // Mollie returned no customer details, the addresses of the account are used
-            parent::_setUser($oUser);
-            return;
+            throw new \Exception('Payment has no billing address');
         }
 
         $this->oxorder__oxuserid = new Field($oUser->getId());

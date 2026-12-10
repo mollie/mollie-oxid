@@ -380,12 +380,16 @@ class ExpressOrderCreatorTest extends UnitTestCase
      * @param  float $dOrderTotal
      * @param  array $aAllowedPaymentIds
      * @param  bool  $blMarkAsPaid
+     * @param  array|null $aLines lines of the Mollie payment, null = lines with a shipping line
      * @return void
      */
-    protected function runFinalizeOrderProblem($dOrderTotal, $aAllowedPaymentIds, $blMarkAsPaid)
+    protected function runFinalizeOrderProblem($dOrderTotal, $aAllowedPaymentIds, $blMarkAsPaid, $aLines = null)
     {
         $oExpressSession = $this->createExpressSessionRow(ExpressSession::STATUS_OPEN);
         $oMolliePayment = $this->getMolliePayment();
+        if ($aLines !== null) {
+            $oMolliePayment->lines = $aLines;
+        }
         $this->mockPaymentList($aAllowedPaymentIds);
 
         $oBasket = $this->getOrderBasket();
@@ -429,6 +433,11 @@ class ExpressOrderCreatorTest extends UnitTestCase
     public function testFinalizeOrderPaymentNotAllowedForDeliverySet()
     {
         $this->runFinalizeOrderProblem(10.00, ['molliepaypal'], false);
+    }
+
+    public function testFinalizeOrderWithoutDeliverySet()
+    {
+        $this->runFinalizeOrderProblem(10.00, ['mollieapplepay'], false, [(object)['type' => 'physical', 'sku' => 'ART1']]);
     }
 
     /**
@@ -686,18 +695,6 @@ class ExpressOrderCreatorTest extends UnitTestCase
 
         $this->expectException(\Exception::class);
         $oCreator->getOrderUser($oExpressSession, $oMolliePayment);
-    }
-
-    public function testGetBasketUserWithoutAddressUsesSessionUser()
-    {
-        $oExpressSession = $this->createExpressSessionRow(ExpressSession::STATUS_OPEN, 'oxdefaultadmin');
-        $oMolliePayment = $this->getMolliePayment();
-        $oMolliePayment->billingAddress = null;
-
-        $oCreator = oxNew($this->getProxyClassName(ExpressOrderCreator::class));
-        $oUser = $oCreator->getBasketUser($oExpressSession, $oMolliePayment);
-
-        $this->assertEquals('oxdefaultadmin', $oUser->getId());
     }
 
     public function testGetBasketUserWithoutAddressAndUser()
