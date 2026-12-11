@@ -3,6 +3,7 @@
  *
  * Flow: createSession (shop) -> Mollie.Checkout(clientAccessToken) -> express component mounted into each container
  * -> submit event -> validateSubmit (shop) -> payment in the wallet -> Mollie redirects to the shop
+ * While the express checkout is running, the normal action buttons of the page are disabled (lock/unlock)
  */
 (function () {
     if (window.mollieExpressInit) { // file can be loaded again when a widget is reloaded
@@ -15,6 +16,17 @@
     var SUBMIT_BLOCKS_REFRESH_MS = 5 * 60 * 1000;
     var DETAILS_CHANGE_DELAY_MS = 600;
 
+    /**
+     * Normal action buttons of the page (all standard themes), disabled while an express checkout is running
+     */
+    var NORMAL_BUTTONS = {
+        basket: 'button.nextStep', // "Continue to the next step"
+        details: '#toBasket' // "Add to cart"
+    };
+    var DISABLED_ATTRIBUTE = 'data-mollie-express-disabled';
+    var LOCK_CHECK_INTERVAL_MS = 500;
+    var LOCK_MIN_MS = 1500; // time for the wallet to open its dialog or popup after the click
+
     var mollieJsPromise = null;
     var groupCounter = 0;
 
@@ -26,9 +38,10 @@
      *
      * @param {HTMLElement} container
      * @param {HTMLElement} target element the component is mounted into
+     * @param {Function} onOpen called when the wallet dialog was opened
      * @param {Function} onClose called when the wallet dialog was closed
      */
-    function watchFullScreen(container, target, onClose) {
+    function watchFullScreen(container, target, onOpen, onClose) {
         var iframe = target.querySelector('iframe');
         if (iframe === null || typeof MutationObserver === 'undefined') {
             return;
@@ -39,6 +52,9 @@
             var wasFullScreen = isFullScreen;
             isFullScreen = window.getComputedStyle(iframe).position === 'fixed';
             container.classList.toggle('mollie-express-fullscreen', isFullScreen);
+            if (wasFullScreen === false && isFullScreen === true) {
+                onOpen();
+            }
             if (wasFullScreen === true && isFullScreen === false) {
                 onClose();
             }
@@ -114,7 +130,104 @@
         this.changeTimer = null;
         this.startCounter = 0; // only the response of the last start is mounted
         this.submitHandler = this.onSubmit.bind(this);
+        this.isDialogOpen = false;
+        this.lockedAt = 0;
+        this.lockInterval = null;
     }
+
+    /**
+     * Disables the normal action buttons of the page ("Add to cart" / "Continue to the next step") while an express
+     * checkout is running, so the basket can not be changed or the normal checkout started at the same time.
+     * Only buttons that were enabled are disabled, so they are enabled again with unlock.
+     * While locked, it is checked regularly if the express checkout is still running (see unlockIfIdle).
+     */
+    ExpressGroup.prototype.lock = function () {
+        var self = this;
+        this.lockedAt = Date.now();
+        if (this.lockInterval === null) {
+            this.lockInterval = setInterval(function () {
+                self.unlockIfIdle();
+            }, LOCK_CHECK_INTERVAL_MS);
+        }
+
+        var buttons = document.querySelectorAll(NORMAL_BUTTONS[this.source]);
+        Array.prototype.forEach.call(buttons, function (button) {
+            if (button.disabled === false) {
+                button.disabled = true;
+                button.setAttribute(DISABLED_ATTRIBUTE, '1');
+            }
+        });
+    };
+
+    ExpressGroup.prototype.unlock = function () {
+        clearInterval(this.lockInterval);
+        this.lockInterval = null;
+        var buttons = document.querySelectorAll(NORMAL_BUTTONS[this.source] + '[' + DISABLED_ATTRIBUTE + ']');
+        Array.prototype.forEach.call(buttons, function (button) {
+            button.disabled = false;
+            button.removeAttribute(DISABLED_ATTRIBUTE);
+        });
+    };
+
+    /**
+     * @return {boolean} true while the customer is redirected to the shop after a confirmed payment
+     */
+    ExpressGroup.prototype.isPaymentStarted = function () {
+        return this.submittedAt !== 0 && Date.now() - this.submittedAt < SUBMIT_BLOCKS_REFRESH_MS;
+    };
+
+    /**
+     * The buttons are unlocked when the express checkout is not running anymore, without a click of the customer
+     * (the focus stays in the iframe of the buttons after the wallet was closed):
+     * - the wallet dialog in the page (i.e. QR code of Apple Pay) is closed
+     * - no wallet popup (i.e. PayPal) has the focus anymore, the browser window of the shop is active again
+     * - no payment was confirmed, the customer is redirected to the shop then (unlocked after SUBMIT_BLOCKS_REFRESH_MS
+     *   if the redirect does not happen)
+     */
+    ExpressGroup.prototype.unlockIfIdle = function () {
+        if (this.isDialogOpen === true || this.isPaymentStarted() === true) {
+            return;
+        }
+        if (Date.now() - this.lockedAt < LOCK_MIN_MS || document.hasFocus() === false) {
+            return;
+        }
+        this.unlock();
+    };
+
+    /**
+     * @return {boolean} true if the focus is in the iframe of one of the express components (a wallet button was clicked)
+     */
+    ExpressGroup.prototype.hasFocus = function () {
+        var element = document.activeElement;
+        return element !== null && element.tagName === 'IFRAME' && this.containers.some(function (container) {
+            return container.contains(element);
+        });
+    };
+
+    /**
+     * Clicks into the cross-origin iframe of the express buttons can not be observed, but the focus moves into it
+     */
+    ExpressGroup.prototype.watchFocus = function () {
+        var self = this;
+        window.addEventListener('blur', function () {
+            setTimeout(function () { // activeElement is the iframe only after the blur event
+                if (self.checkout !== null && self.hasFocus()) {
+                    self.lock();
+                }
+            }, 0);
+        });
+        window.addEventListener('pageshow', function (event) {
+            if (event.persisted !== true || self.submittedAt === 0) {
+                return;
+            }
+            // back from the wallet or the shop with the back button: the page comes from the browser cache,
+            // the express session was used already
+            self.submittedAt = 0;
+            self.isDialogOpen = false;
+            self.unlock();
+            self.refresh();
+        });
+    };
 
     /**
      * Returns the product parameters of the details form (article, amount, selection lists, persistent params)
@@ -228,6 +341,10 @@
                     .then(function () {
                         container.style.display = '';
                         watchFullScreen(container, target, function () {
+                            self.isDialogOpen = true;
+                            self.lock();
+                        }, function () {
+                            self.isDialogOpen = false;
                             self.onDialogClosed();
                         });
                     })
@@ -290,7 +407,7 @@
                 self.unmount();
                 return;
             }
-            if (Date.now() - self.submittedAt < SUBMIT_BLOCKS_REFRESH_MS) { // wallet sheet may still be open
+            if (self.isPaymentStarted() === true) { // wallet sheet may still be open
                 self.scheduleRefresh(SUBMIT_BLOCKS_REFRESH_MS);
                 return;
             }
@@ -346,11 +463,13 @@
     ExpressGroup.prototype.onSubmit = function (event) {
         var self = this;
         event.defer();
+        this.lock();
         this.hideError();
 
         if (this.form !== null && this.getProductParams() !== this.productParams) { // changed without a change event
             event.reject();
             this.showError(this.containers[0].getAttribute('data-selection-changed-message'));
+            this.unlock();
             this.refresh();
             return;
         }
@@ -382,7 +501,7 @@
      */
     ExpressGroup.prototype.onDialogClosed = function () {
         var self = this;
-        if (this.submittedAt !== 0 && Date.now() - this.submittedAt < SUBMIT_BLOCKS_REFRESH_MS) {
+        if (this.isPaymentStarted() === true) {
             return; // the payment was started, the customer is redirected to the shop
         }
 
@@ -425,6 +544,7 @@
             });
             var group = new ExpressGroup(source, containersBySource[source]);
             group.watchProductForm();
+            group.watchFocus();
             group.start();
         });
     };
