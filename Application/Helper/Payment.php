@@ -64,6 +64,8 @@ class Payment
         'molliewero'            => array('title' => 'Wero',                'model' => \Mollie\Payment\Application\Model\Payment\Wero::class),
         'molliemobilepay'       => array('title' => 'MobilePay',           'model' => \Mollie\Payment\Application\Model\Payment\MobilePay::class),
         'mollievipps'           => array('title' => 'Vipps',               'model' => \Mollie\Payment\Application\Model\Payment\Vipps::class),
+        // Legacy: only for existing orders of the old PayPal Express branch, see Model\Payment\PayPalExpress
+        'molliepaypalexpress'   => array('title' => 'PayPal Express',      'model' => \Mollie\Payment\Application\Model\Payment\PayPalExpress::class),
     );
 
     /**

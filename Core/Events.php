@@ -47,6 +47,17 @@ class Events
         'mollieinghomepay',
         'molliesofort',
     ];
+
+    /**
+     * List of payment methods that are no longer used but are kept for existing orders
+     * They are deactivated on activation and not created in shops that never had them
+     * molliepaypalexpress: own payment method of the old PayPal Express branch, replaced by the express components (see Model\Payment\PayPalExpress)
+     *
+     * @var array
+     */
+    public static $aDeactivatedPaymentMethods = [
+        'molliepaypalexpress',
+    ];
     
     /**
      * List of all payment methods to rename
@@ -79,6 +90,7 @@ class Events
         self::executeModuleMigrations();
         self::addData();
         self::deleteRemovedPaymentMethods();
+        self::deactivateObsoletePaymentMethods();
         self::renamePaymentMethods();
         self::regenerateViews();
         self::clearTmp();
@@ -164,6 +176,9 @@ class Events
     protected static function addPaymentMethods()
     {
         foreach (Payment::getInstance()->getMolliePaymentMethods() as $sPaymentId => $sPaymentTitle) {
+            if (in_array($sPaymentId, self::$aDeactivatedPaymentMethods)) {
+                continue; // only kept for existing orders, not created in shops that never had it
+            }
             self::addPaymentMethod($sPaymentId, $sPaymentTitle);
         }
     }
@@ -217,6 +232,18 @@ class Events
         DatabaseProvider::getDb()->Execute("DELETE FROM ".PaymentConfig::$sTableName." WHERE oxid = ?", [$sPaymentId]);
     }
     
+    /**
+     * Deactivates payment methods that are no longer used without deleting them
+     *
+     * @return void
+     */
+    protected static function deactivateObsoletePaymentMethods()
+    {
+        foreach (self::$aDeactivatedPaymentMethods as $sPaymentId) {
+            DatabaseProvider::getDb()->Execute("UPDATE oxpayments SET oxactive = 0 WHERE oxid = ?", [$sPaymentId]);
+        }
+    }
+
     /**
      * Rename payment methods
      *
