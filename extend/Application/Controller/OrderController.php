@@ -98,6 +98,36 @@ class OrderController extends OrderController_parent
     }
 
     /**
+     * With some payment methods (i.e. Wero) a declined payment reaches Mollie only shortly after the customer was redirected back to the shop.
+     * While the status is still open or pending, it is requested again until the configured wait time has passed,
+     * so that the customer can be sent back to the payment step instead of the thankyou page.
+     *
+     * @param  Order $oOrder
+     * @param  array $aResult result of the first processTransaction call
+     * @return array
+     */
+    protected function mollieRecheckUnfinishedStatusOnReturn(Order $oOrder, $aResult)
+    {
+        $oPaymentModel = $oOrder->mollieGetPaymentModel();
+        if ($oPaymentModel->isStatusRecheckOnReturnNeeded() !== true) {
+            return $aResult;
+        }
+
+        $iWaitTime = (int)Registry::getConfig()->getShopConfVar('iMollieWeroReturnStatusWaitTime');
+        $fEndTime = microtime(true) + $iWaitTime / 1000;
+        while ($aResult['success'] === true && in_array($aResult['status'], ['open', 'pending']) && microtime(true) < $fEndTime) {
+            usleep(100000);
+
+            // Load the transaction again, the transaction handler uses the cached transaction
+            if (empty($oOrder->mollieGetTransaction(false))) {
+                break; // Keep the last result when the status could not be requested
+            }
+            $aResult = $oPaymentModel->getTransactionHandler($oOrder)->processTransaction($oOrder, 'success');
+        }
+        return $aResult;
+    }
+
+    /**
      *
      * @return string
      */
@@ -121,6 +151,7 @@ class OrderController extends OrderController_parent
             }
 
             $aResult = $oOrder->mollieGetPaymentModel()->getTransactionHandler($oOrder)->processTransaction($oOrder, 'success');
+            $aResult = $this->mollieRecheckUnfinishedStatusOnReturn($oOrder, $aResult);
 
             if ($aResult['success'] === false) {
                 Registry::getSession()->deleteVariable('sess_challenge');
