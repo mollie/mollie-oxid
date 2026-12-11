@@ -213,4 +213,11 @@ class PaymentTest extends \OxidEsales\TestingLibrary\UnitTestCase
         $this->assertFalse(oxNew(\Mollie\Payment\Application\Model\Payment\Creditcard::class)->isOpenStatusOnReturnAllowed());
         $this->assertFalse(oxNew(\Mollie\Payment\Application\Model\Payment\PayPal::class)->isOpenStatusOnReturnAllowed());
     }
+
+    public function testIsStatusRecheckOnReturnNeeded()
+    {
+        $this->assertTrue(oxNew(\Mollie\Payment\Application\Model\Payment\Wero::class)->isStatusRecheckOnReturnNeeded());
+        $this->assertFalse(oxNew(\Mollie\Payment\Application\Model\Payment\PayByBank::class)->isStatusRecheckOnReturnNeeded());
+        $this->assertFalse(oxNew(\Mollie\Payment\Application\Model\Payment\Creditcard::class)->isStatusRecheckOnReturnNeeded());
+    }
 }

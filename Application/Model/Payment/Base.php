@@ -162,6 +162,14 @@ abstract class Base
     protected $blIsOpenStatusOnReturnAllowed = false;
 
     /**
+     * true = a declined payment can reach Mollie only shortly after the customer returned to the shop,
+     * so an unfinished status is requested again on return (see OrderController::mollieRecheckUnfinishedStatusOnReturn)
+     *
+     * @var bool
+     */
+    protected $blIsStatusRecheckOnReturnNeeded = false;
+
+    /**
      * Wallet code of the Mollie express component (applepay, googlepay, paypal) or false if the method has no express button
      *
      * @var string|false
@@ -286,6 +294,16 @@ abstract class Base
     public function isOpenStatusOnReturnAllowed()
     {
         return $this->blIsOpenStatusOnReturnAllowed;
+    }
+
+    /**
+     * Returns if an unfinished status (open, pending) has to be requested again when the customer returns to the shop
+     *
+     * @return bool
+     */
+    public function isStatusRecheckOnReturnNeeded()
+    {
+        return $this->blIsStatusRecheckOnReturnNeeded;
     }
 
     /**
