@@ -31,6 +31,15 @@ class PaymentTest extends UnitTestCase
         $result = $oPayment->getMolliePaymentModel("oxidcreditcard");
     }
 
+    public function testGetMolliePaymentModelForOldPayPalExpressOrders()
+    {
+        $result = Payment::getInstance()->getMolliePaymentModel("molliepaypalexpress");
+
+        $this->assertInstanceOf(\Mollie\Payment\Application\Model\Payment\PayPalExpress::class, $result);
+        $this->assertSame('paypal', $result->getMolliePaymentCode());
+        $this->assertTrue($result->isMethodDeprecated());
+    }
+
     public function testGetMolliePaymentInfo()
     {
         $oConfig = $this->getMockBuilder(\OxidEsales\Eshop\Core\Config::class)->disableOriginalConstructor()->getMock();

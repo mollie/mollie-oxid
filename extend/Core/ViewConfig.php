@@ -2,8 +2,9 @@
 
 namespace Mollie\Payment\extend\Core;
 
+use OxidEsales\Eshop\Application\Model\Content;
 use OxidEsales\Eshop\Core\Registry;
-use Mollie\Payment\Application\Helper\DeliverySet;
+use Mollie\Payment\Application\Helper\Express;
 use Mollie\Payment\Application\Helper\Payment;
 
 class ViewConfig extends ViewConfig_parent
@@ -19,40 +20,6 @@ class ViewConfig extends ViewConfig_parent
     }
 
     /**
-     * Determines if Apple Pay button can be displayed
-     *
-     * @param  double $dPrice
-     * @return bool
-     */
-    public function mollieCanShowApplePayButton($dPrice)
-    {
-        $oApplePay = oxNew(\OxidEsales\Eshop\Application\Model\Payment::class);
-        if (Payment::getInstance()->getMollieMode() == 'live' && $oApplePay->load('mollieapplepay')) { // Apple Pay only available in live mode
-            if ($oApplePay->oxpayments__oxactive->value == 1 && ($oApplePay->oxpayments__oxfromamount->value <= $dPrice && $oApplePay->oxpayments__oxtoamount->value >= $dPrice)) {
-                $oMolliePayment = $oApplePay->getMolliePaymentModel();
-                if ($oMolliePayment && $oMolliePayment->isMolliePaymentActive() && $oMolliePayment->mollieIsBasketSumInLimits($dPrice) === true) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    /**
-     * Returns iso2 country code of the homecountry of the shop
-     *
-     * @return string|bool
-     */
-    public function mollieGetHomeCountryCode()
-    {
-        $oCountry = DeliverySet::getInstance()->getHomeCountry();
-        if ($oCountry !== false) {
-            return $oCountry->oxcountry__oxisoalpha2->value;
-        }
-        return false;
-    }
-
-    /**
      * Returns current currency
      *
      * @return string
@@ -60,6 +27,25 @@ class ViewConfig extends ViewConfig_parent
     public function mollieGetCurrentCurrency()
     {
         return Registry::getConfig()->getActShopCurrencyObject()->name;
+    }
+
+    /**
+     * Returns the url of a file of the module with the modification time as parameter, so browsers load a changed file
+     * Used for the files of the express buttons: oxstyle does not work in templates included with oxid_include_dynamic
+     * and oxscript adds no modification time to module urls
+     *
+     * @param  string $sFile path in the module, i.e. out/src/css/mollie.css
+     * @return string
+     */
+    public function mollieGetModuleFileUrl($sFile)
+    {
+        $sUrl = $this->getModuleUrl('molliepayment', $sFile);
+
+        $sPath = $this->getModulePath('molliepayment', $sFile);
+        if (file_exists($sPath)) {
+            $sUrl .= '?'.filemtime($sPath);
+        }
+        return $sUrl;
     }
 
     /**
@@ -73,26 +59,6 @@ class ViewConfig extends ViewConfig_parent
     }
 
     /**
-     * Returns if Apple Pay button should be shown on basket page
-     *
-     * @return bool
-     */
-    public function mollieShowApplePayButtonOnBasket()
-    {
-        return (bool)Registry::getConfig()->getShopConfVar('blMollieApplePayButtonOnBasket');
-    }
-
-    /**
-     * Returns if Apple Pay button should be shown on product details page
-     *
-     * @return bool
-     */
-    public function mollieShowApplePayButtonOnDetails()
-    {
-        return (bool)Registry::getConfig()->getShopConfVar('blMollieApplePayButtonOnDetails');
-    }
-
-    /**
      * Returns if PayPal Vault button should be active
      *
      * @return bool
@@ -103,20 +69,68 @@ class ViewConfig extends ViewConfig_parent
     }
 
     /**
-     * Functionality from Basket->getPriceForPayment() but without the delivery costs since they are added later
+     * Determines if the express buttons can be shown on the given page (basket or details)
+     *
+     * @param  string $sSource
+     * @param  double $dAmount
+     * @return bool
+     */
+    public function mollieCanShowExpressButtons($sSource, $dAmount)
+    {
+        if (Express::getInstance()->isExpressActiveForSource($sSource) === false) {
+            return false;
+        }
+        // Without a request to Mollie, so the page is not delayed. The buttons are hidden until the session request,
+        // which checks the payment methods of Mollie as well, was successful.
+        $aWallets = Express::getInstance()->getAvailableWallets($dAmount, $this->mollieGetCurrentCurrency(), false);
+        return !empty($aWallets);
+    }
+
+    /**
+     * Returns the amount of the session basket for the express buttons (without delivery and payment costs)
      *
      * @return double
      */
-    public function mollieGetApplePayBasketSum()
+    public function mollieGetExpressBasketAmount()
     {
-        $oBasket = Registry::getSession()->getBasket();
+        return Express::getInstance()->getExpressAmount(Registry::getSession()->getBasket());
+    }
 
-        $dPrice = $oBasket->getDiscountedProductsBruttoPrice();
-        //#1905 not discounted products should be included in payment amount calculation
-        if ($oPriceList = $oBasket->getNotDiscountProductsPrice()) {
-            $dPrice += $oPriceList->getBruttoSum();
+    /**
+     * Returns the hint text with links to terms and conditions and right of withdrawal shown below the express buttons
+     * Returns an empty string if the hint is deactivated
+     *
+     * @return string
+     */
+    public function mollieGetExpressTermsHint()
+    {
+        if ((bool)Registry::getConfig()->getShopConfVar('blMollieExpressShowTermsHint') === false) {
+            return '';
         }
 
-        return $dPrice;
+        $oLang = Registry::getLang();
+        return sprintf(
+            $oLang->translateString('MOLLIE_EXPRESS_TERMS_HINT'),
+            $this->mollieGetContentLink('oxagb', $oLang->translateString('MOLLIE_EXPRESS_TERMS')),
+            $this->mollieGetContentLink('oxrightofwithdrawal', $oLang->translateString('MOLLIE_EXPRESS_WITHDRAWAL'))
+        );
+    }
+
+    /**
+     * Returns a link to the CMS page with the given ident or only the escaped title if the CMS page does not exist
+     *
+     * @param  string $sIdent
+     * @param  string $sTitle
+     * @return string
+     */
+    protected function mollieGetContentLink($sIdent, $sTitle)
+    {
+        $sTitle = htmlspecialchars($sTitle, ENT_QUOTES, 'UTF-8');
+
+        $oContent = oxNew(Content::class);
+        if ($oContent->loadByIdent($sIdent, true) === false) {
+            return $sTitle;
+        }
+        return '<a href="'.htmlspecialchars($oContent->getLink(), ENT_QUOTES, 'UTF-8').'" target="_blank" rel="noopener">'.$sTitle.'</a>';
     }
 }

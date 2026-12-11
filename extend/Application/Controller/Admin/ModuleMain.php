@@ -35,6 +35,7 @@ class ModuleMain extends ModuleMain_parent
         'cardNumber',
         'cardToken',
         'applePayPaymentToken',
+        'clientAccessToken',
     ];
 
     /**

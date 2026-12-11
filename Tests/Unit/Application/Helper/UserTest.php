@@ -17,7 +17,7 @@ class UserTest extends UnitTestCase
     {
         \OxidEsales\Eshop\Core\DatabaseProvider::getDb()->execute('DELETE FROM oxstates WHERE oxid = "unitTestState"');
         \OxidEsales\Eshop\Core\DatabaseProvider::getDb()->execute('DELETE FROM oxuser WHERE oxid = "unitTestUser"');
-        \OxidEsales\Eshop\Core\DatabaseProvider::getDb()->execute('DELETE FROM oxuser WHERE oxid = "unitApplePayTestUser"');
+        \OxidEsales\Eshop\Core\DatabaseProvider::getDb()->execute('DELETE FROM oxuser WHERE oxid = "unitExpressTestUser"');
 
         parent::tearDown();
     }
@@ -51,108 +51,6 @@ class UserTest extends UnitTestCase
         $this->assertEquals($expected, $result);
     }
 
-    public function testGetApplePayUser()
-    {
-        \OxidEsales\Eshop\Core\DatabaseProvider::getDb()->execute('INSERT INTO oxuser (oxid, oxusername, oxfname) VALUES ("unitApplePayTestUser", "applepaytest@mollie.com", "TestName - existant")');
-
-        $aBillingContact = [
-            'emailAddress' => 'applepaytest@mollie.com',
-            'givenName' => 'Paul',
-            'familyName' => 'Testwell',
-            'addressLines' => ['Teststr. 11'],
-            'locality' => 'Testcity',
-            'countryCode' => 'TE',
-            'postalCode' => '12345',
-        ];
-
-        $oRequest = $this->getMockBuilder(\OxidEsales\Eshop\Core\Request::class)->disableOriginalConstructor()->getMock();
-        $oRequest->method('getRequestEscapedParameter')->willReturn($aBillingContact);
-
-        Registry::set(\OxidEsales\Eshop\Core\Request::class, $oRequest);
-
-        $oCountry = $this->getMockBuilder(Country::class)->disableOriginalConstructor()->getMock();
-        $oCountry->method('getIdByCode')->willReturn('countryTestId');
-
-        UtilsObject::setClassInstance(Country::class, $oCountry);
-
-        $oUser = $this->getMockBuilder(\OxidEsales\Eshop\Application\Model\User::class)->disableOriginalConstructor()->getMock();
-        $oUser->method('load')->willReturn(true);
-
-        UtilsObject::setClassInstance(\OxidEsales\Eshop\Application\Model\User::class, $oUser);
-
-        $oUserHelper = User::getInstance();
-        $result = $oUserHelper->getApplePayUser(true);
-
-        $this->assertInstanceOf(\OxidEsales\Eshop\Application\Model\User::class, $result);
-    }
-
-    public function testGetApplePayUserDummy()
-    {
-        $oRequest = $this->getMockBuilder(\OxidEsales\Eshop\Core\Request::class)->disableOriginalConstructor()->getMock();
-        $oRequest->method('getRequestEscapedParameter')->willReturnMap([
-            ['countryCode', null, 'TE'],
-            ['city', null, 'Testcity'],
-            ['zip', null, '12345'],
-            ['shippingContact', null, ['emailAddress' => 'applepaytest@mollie.com']],
-        ]);
-        Registry::set(\OxidEsales\Eshop\Core\Request::class, $oRequest);
-
-        $oView = $this->getMockBuilder(\OxidEsales\Eshop\Application\Controller\FrontendController::class)->disableOriginalConstructor()->getMock();
-        $oView->method('getUser')->willReturn(false);
-
-        $oConfig = $this->getMockBuilder(\OxidEsales\Eshop\Core\Config::class)->disableOriginalConstructor()->getMock();
-        $oConfig->method('getActiveView')->willReturn($oView);
-
-        Registry::set(\OxidEsales\Eshop\Core\Config::class, $oConfig);
-
-        $oCountry = $this->getMockBuilder(Country::class)->disableOriginalConstructor()->getMock();
-        $oCountry->method('getIdByCode')->willReturn('countryTestId');
-
-        UtilsObject::setClassInstance(Country::class, $oCountry);
-
-        $oUser = $this->getMockBuilder(\OxidEsales\Eshop\Application\Model\User::class)->disableOriginalConstructor()->getMock();
-        $oUser->method('load')->willReturn(true);
-
-        UtilsObject::setClassInstance(\OxidEsales\Eshop\Application\Model\User::class, $oUser);
-
-        $oUserHelper = User::getInstance();
-        $result = $oUserHelper->getApplePayUser();
-
-        $this->assertInstanceOf(\OxidEsales\Eshop\Application\Model\User::class, $result);
-    }
-
-    public function testGetApplePayEmailAddressFalse()
-    {
-        $oUserHelper = oxNew($this->getProxyClassName(User::class));
-        $result = $oUserHelper->getApplePayEmailAddress();
-
-        $this->assertFalse($result);
-    }
-
-    public function testGetDummyUserNoCountry()
-    {
-        $oCountry = $this->getMockBuilder(\OxidEsales\Eshop\Application\Model\Country::class)->disableOriginalConstructor()->getMock();
-        $oCountry->method('load')->willReturn(true);
-        $oCountry->method('getId')->willReturn('countryId');
-
-        UtilsObject::setClassInstance(\OxidEsales\Eshop\Application\Model\Country::class, $oCountry);
-
-        $oConfig = $this->getMockBuilder(\OxidEsales\Eshop\Core\Config::class)->disableOriginalConstructor()->getMock();
-        $oConfig->method('getConfigParam')->willReturn(['countryId']);
-
-        Registry::set(\OxidEsales\Eshop\Core\Config::class, $oConfig);
-
-        $oUser = $this->getMockBuilder(\OxidEsales\Eshop\Application\Model\User::class)->disableOriginalConstructor()->getMock();
-        $oUser->method('load')->willReturn(true);
-
-        UtilsObject::setClassInstance(\OxidEsales\Eshop\Application\Model\User::class, $oUser);
-
-        $oUserHelper = oxNew($this->getProxyClassName(User::class));
-        $result = $oUserHelper->getDummyUser();
-
-        $this->assertInstanceOf(\OxidEsales\Eshop\Application\Model\User::class, $result);
-    }
-
     /**
      * Prepares request, active view and database for the account tests
      *
@@ -161,7 +59,7 @@ class UserTest extends UnitTestCase
      * @param  bool       $blUserActive
      * @return \OxidEsales\Eshop\Application\Model\FrontendController
      */
-    protected function prepareApplePayAccountTest($sEmail, $aExistingAccount, $blUserActive = false)
+    protected function prepareAccountTest($sEmail, $aExistingAccount, $blUserActive = false)
     {
         UtilsObject::resetClassInstances();
         User::destroyInstance();
@@ -170,7 +68,7 @@ class UserTest extends UnitTestCase
         $oDb->execute('DELETE FROM oxuser WHERE oxusername = ?', [$sEmail]);
         if ($aExistingAccount !== false) {
             $oDb->execute(
-                'INSERT INTO oxuser (oxid, oxshopid, oxusername, oxpassword, oxrights, oxfname) VALUES ("unitApplePayTestUser", ?, ?, ?, ?, "Existing")',
+                'INSERT INTO oxuser (oxid, oxshopid, oxusername, oxpassword, oxrights, oxfname) VALUES ("unitExpressTestUser", ?, ?, ?, ?, "Existing")',
                 [\OxidEsales\Eshop\Core\Registry::getConfig()->getShopId(), $sEmail, $aExistingAccount[0], $aExistingAccount[1]]
             );
         }
@@ -194,92 +92,11 @@ class UserTest extends UnitTestCase
         return $oView;
     }
 
-    protected function cleanupApplePayAccountTest($sEmail)
+    protected function cleanupAccountTest($sEmail)
     {
         \OxidEsales\Eshop\Core\Registry::getConfig()->dropLastActiveView();
         \OxidEsales\Eshop\Core\DatabaseProvider::getDb()->execute('DELETE FROM oxuser WHERE oxusername = ?', [$sEmail]);
         User::destroyInstance();
-    }
-
-    public function testGetApplePayUserDoesNotUseCustomerAccount()
-    {
-        $sEmail = 'applepay-customer@unittest.de';
-        $this->prepareApplePayAccountTest($sEmail, ['hashedPassword', 'user']);
-
-        $result = User::getInstance()->getApplePayUser();
-
-        $this->assertNotEquals('unitApplePayTestUser', $result->getId());
-        // no second user with the same username is created
-        $this->assertEquals(1, \OxidEsales\Eshop\Core\DatabaseProvider::getDb()->getOne('SELECT COUNT(*) FROM oxuser WHERE oxusername = ?', [$sEmail]));
-
-        $this->cleanupApplePayAccountTest($sEmail);
-    }
-
-    public function testGetApplePayUserDoesNotUseAdminAccount()
-    {
-        $sEmail = 'applepay-admin@unittest.de';
-        $this->prepareApplePayAccountTest($sEmail, ['', 'malladmin']);
-
-        $result = User::getInstance()->getApplePayUser();
-
-        $this->assertNotEquals('unitApplePayTestUser', $result->getId());
-
-        $this->cleanupApplePayAccountTest($sEmail);
-    }
-
-    public function testGetApplePayUserUsesGuestAccount()
-    {
-        $sEmail = 'applepay-guest@unittest.de';
-        $this->prepareApplePayAccountTest($sEmail, ['', 'user']);
-
-        $result = User::getInstance()->getApplePayUser();
-
-        $this->assertEquals('unitApplePayTestUser', $result->getId());
-
-        $this->cleanupApplePayAccountTest($sEmail);
-    }
-
-    public function testGetApplePayUserDeliveryMethodCallDoesNotSaveUser()
-    {
-        $sEmail = 'applepay-new@unittest.de';
-        $this->prepareApplePayAccountTest($sEmail, false);
-
-        $result = User::getInstance()->getApplePayUser(true);
-        $this->assertInstanceOf(\OxidEsales\Eshop\Application\Model\User::class, $result);
-        $this->assertEquals(0, \OxidEsales\Eshop\Core\DatabaseProvider::getDb()->getOne('SELECT COUNT(*) FROM oxuser WHERE oxusername = ?', [$sEmail]));
-
-        // user is saved when the order is created
-        User::destroyInstance();
-        User::getInstance()->getApplePayUser(false);
-        $this->assertEquals(1, \OxidEsales\Eshop\Core\DatabaseProvider::getDb()->getOne('SELECT COUNT(*) FROM oxuser WHERE oxusername = ?', [$sEmail]));
-
-        $this->cleanupApplePayAccountTest($sEmail);
-    }
-
-    public function testIsLoginNeededForApplePayEmail()
-    {
-        $sEmail = 'applepay-login@unittest.de';
-
-        $this->prepareApplePayAccountTest($sEmail, ['hashedPassword', 'user']);
-        $this->assertTrue(User::getInstance()->isLoginNeededForApplePayEmail());
-        $this->cleanupApplePayAccountTest($sEmail);
-
-        $this->prepareApplePayAccountTest($sEmail, ['', 'malladmin']);
-        $this->assertTrue(User::getInstance()->isLoginNeededForApplePayEmail());
-        $this->cleanupApplePayAccountTest($sEmail);
-
-        $this->prepareApplePayAccountTest($sEmail, ['', 'user']);
-        $this->assertFalse(User::getInstance()->isLoginNeededForApplePayEmail());
-        $this->cleanupApplePayAccountTest($sEmail);
-
-        $this->prepareApplePayAccountTest($sEmail, false);
-        $this->assertFalse(User::getInstance()->isLoginNeededForApplePayEmail());
-        $this->cleanupApplePayAccountTest($sEmail);
-
-        // logged in user: own account is used, no login needed
-        $this->prepareApplePayAccountTest($sEmail, ['hashedPassword', 'user'], true);
-        $this->assertFalse(User::getInstance()->isLoginNeededForApplePayEmail());
-        $this->cleanupApplePayAccountTest($sEmail);
     }
 
     public function testCreateMollieUser()
@@ -312,5 +129,162 @@ class UserTest extends UnitTestCase
         $result = $oUserHelper->createMollieUser($oUser);
 
         $this->assertNull($result);
+    }
+
+    /**
+     * @return array
+     */
+    public function splitStreetProvider()
+    {
+        return [
+            ['Hauptstrasse 5', 'Hauptstrasse', '5'],
+            ['Müllerstraße 12', 'Müllerstraße', '12'],
+            ['Am Öhrchen 3a', 'Am Öhrchen', '3a'],
+            ["Rue de l'Église 7", "Rue de l'Église", '7'],
+            ['Straße des 17. Juni 4', 'Straße des 17. Juni', '4'],
+            ['Am Ring 12-14', 'Am Ring', '12-14'],
+        ];
+    }
+
+    /**
+     * @dataProvider splitStreetProvider
+     * @param  string $sStreetLine
+     * @param  string $sExpectedStreet
+     * @param  string $sExpectedNumber
+     * @return void
+     */
+    public function testSplitStreet($sStreetLine, $sExpectedStreet, $sExpectedNumber)
+    {
+        $result = User::getInstance()->splitStreet([$sStreetLine, 'Hinterhaus']);
+
+        $this->assertSame($sExpectedStreet, $result['street']);
+        $this->assertSame($sExpectedNumber, $result['number']);
+        $this->assertSame('Hinterhaus', $result['addinfo']);
+    }
+
+    public function testSplitStreetWithoutNumber()
+    {
+        $result = User::getInstance()->splitStreet(['10 Downing Street']);
+
+        $this->assertEquals('10 Downing Street', $result['street']);
+        $this->assertEquals('', $result['number']);
+        $this->assertEquals('', $result['addinfo']);
+    }
+
+    public function testGetAddressFieldsFromMollieAddress()
+    {
+        UtilsObject::resetClassInstances();
+        User::destroyInstance();
+
+        $oAddress = (object)[
+            'organizationName' => 'Test GmbH',
+            'givenName' => 'Max',
+            'familyName' => 'Mustermann',
+            'streetAndNumber' => 'Hauptstr. 12a',
+            'streetAdditional' => '2. OG',
+            'postalCode' => '12345',
+            'city' => 'Berlin',
+            'country' => 'DE',
+            'phone' => '+49301234567',
+        ];
+
+        $result = User::getInstance()->getAddressFieldsFromMollieAddress($oAddress);
+
+        $this->assertEquals('Test GmbH', $result['company']);
+        $this->assertEquals('Max', $result['fname']);
+        $this->assertEquals('Mustermann', $result['lname']);
+        $this->assertEquals('Hauptstr.', $result['street']);
+        $this->assertEquals('12a', $result['streetnr']);
+        $this->assertEquals('2. OG', $result['addinfo']);
+        $this->assertEquals('12345', $result['zip']);
+        $this->assertEquals('Berlin', $result['city']);
+        $this->assertEquals('a7c40f631fc920687.20179984', $result['countryid']); // Germany
+        $this->assertEquals('', $result['stateid']);
+        $this->assertEquals('+49301234567', $result['fon']);
+    }
+
+    public function testGetAddressFieldsFromMollieAddressMissingFields()
+    {
+        $result = User::getInstance()->getAddressFieldsFromMollieAddress((object)['givenName' => 'Max', 'country' => 'DE']);
+
+        $this->assertEquals('', $result['company']);
+        $this->assertEquals('', $result['street']);
+        $this->assertEquals('', $result['zip']);
+        $this->assertEquals('', $result['fon']);
+    }
+
+    public function testGetExpressOrderUserExistingCustomerAccount()
+    {
+        $sEmail = 'expresscustomer@example.com';
+        $this->prepareAccountTest($sEmail, ['somepasswordhash', 'user']);
+
+        $oAddress = (object)['email' => $sEmail, 'givenName' => 'Other', 'familyName' => 'Name', 'country' => 'DE'];
+        $result = User::getInstance()->getExpressOrderUser($oAddress);
+
+        $this->assertEquals('unitExpressTestUser', $result->getId());
+        $this->assertEquals('Existing', $result->oxuser__oxfname->value); // account is not changed
+
+        $this->cleanupAccountTest($sEmail);
+    }
+
+    public function testGetExpressOrderUserNewGuest()
+    {
+        $sEmail = 'expressguest@example.com';
+        $this->prepareAccountTest($sEmail, false);
+
+        $oAddress = (object)[
+            'email' => $sEmail,
+            'givenName' => 'Erika',
+            'familyName' => 'Musterfrau',
+            'streetAndNumber' => 'Nebenweg 3',
+            'postalCode' => '54321',
+            'city' => 'Hamburg',
+            'country' => 'DE',
+        ];
+        $result = User::getInstance()->getExpressOrderUser($oAddress);
+
+        $oUser = oxNew(\OxidEsales\Eshop\Application\Model\User::class);
+        $this->assertTrue($oUser->load($result->getId()));
+        $this->assertEquals($sEmail, $oUser->oxuser__oxusername->value);
+        $this->assertEquals('Erika', $oUser->oxuser__oxfname->value);
+        $this->assertEquals('Nebenweg', $oUser->oxuser__oxstreet->value);
+        $this->assertEquals('3', $oUser->oxuser__oxstreetnr->value);
+        $this->assertEquals('', $oUser->oxuser__oxpassword->value);
+
+        $this->cleanupAccountTest($sEmail);
+    }
+
+    public function testGetAddressFieldsFromMollieAddressWithoutCountry()
+    {
+        $result = User::getInstance()->getAddressFieldsFromMollieAddress((object)['email' => 'paypal@example.com']);
+
+        $this->assertSame('', $result['countryid']);
+    }
+
+    public function testGetBillingAddressFromMolliePaymentPayPal()
+    {
+        // PayPal only returns the email address as billing address
+        $oPayment = new \stdClass();
+        $oPayment->billingAddress = (object)['email' => 'paypal@example.com'];
+        $oPayment->shippingAddress = (object)['givenName' => 'Max', 'streetAndNumber' => 'Hauptstr. 1', 'country' => 'DE'];
+
+        $result = User::getInstance()->getBillingAddressFromMolliePayment($oPayment);
+
+        $this->assertEquals('Max', $result->givenName);
+        $this->assertEquals('Hauptstr. 1', $result->streetAndNumber);
+        $this->assertEquals('paypal@example.com', $result->email);
+        $this->assertObjectNotHasAttribute('email', $oPayment->shippingAddress);
+    }
+
+    public function testGetBillingAddressFromMolliePayment()
+    {
+        $oPayment = new \stdClass();
+        $oPayment->billingAddress = (object)['email' => 'applepay@example.com', 'givenName' => 'Erika', 'streetAndNumber' => 'Nebenweg 3'];
+        $oPayment->shippingAddress = (object)['givenName' => 'Max', 'streetAndNumber' => 'Hauptstr. 1'];
+
+        $this->assertSame($oPayment->billingAddress, User::getInstance()->getBillingAddressFromMolliePayment($oPayment));
+
+        $oPayment->billingAddress = null;
+        $this->assertFalse(User::getInstance()->getBillingAddressFromMolliePayment($oPayment));
     }
 }

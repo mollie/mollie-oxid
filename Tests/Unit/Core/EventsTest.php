@@ -45,11 +45,22 @@ class EventsTest extends UnitTestCase
         $this->assertTrue($oDbMetaDataHandler->fieldExists('MOLLIECUSTOMERID', 'oxuser'));
 
         $iCount = $oDb->getOne("SELECT COUNT(OXID) FROM oxpayments WHERE oxid LIKE '%mollie%'");
-        $this->assertEquals(count(Payment::getInstance()->getMolliePaymentMethods()), $iCount);
+        $this->assertEquals(count(Payment::getInstance()->getMolliePaymentMethods()) - count(\Mollie\Payment\Core\Events::$aDeactivatedPaymentMethods), $iCount);
+        $this->assertFalse($oDb->getOne("SELECT OXID FROM oxpayments WHERE OXID = 'molliepaypalexpress'"));
 
         $sExpected = 'molliesecondchanceemail';
         $sOxid = $oDb->getOne("SELECT oxid FROM oxcontents WHERE oxid = '{$sExpected}'");
         $this->assertEquals($sExpected, $sOxid);
+    }
+
+    public function testOnActivateDeactivatesOldPayPalExpressPayment()
+    {
+        $oDb = \OxidEsales\Eshop\Core\DatabaseProvider::getDb();
+        $oDb->execute("INSERT INTO oxpayments (OXID, OXACTIVE, OXDESC) VALUES ('molliepaypalexpress', 1, 'PayPal Express')");
+
+        \Mollie\Payment\Core\Events::onActivate();
+
+        $this->assertSame('0', (string)$oDb->getOne("SELECT OXACTIVE FROM oxpayments WHERE OXID = 'molliepaypalexpress'"));
     }
 
     public function testOnDeactivate()

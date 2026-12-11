@@ -107,6 +107,9 @@ class RequestLog extends BaseModel
         if (isset($aResponse['_links'])) {
             unset($aResponse['_links']);
         }
+        if (!empty($aResponse['clientAccessToken'])) { // token of a checkout session contains a secret
+            $aResponse['clientAccessToken'] = '***';
+        }
         if (method_exists($oResponse, 'getCheckoutUrl')) {
             $sCheckoutUrl = $oResponse->getCheckoutUrl();
             if (!empty($sCheckoutUrl)) {

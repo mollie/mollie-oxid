@@ -2,8 +2,6 @@
 
 namespace Mollie\Payment\Application\Helper;
 
-use Mollie\Payment\Application\Helper\DeliverySet;
-use Mollie\Payment\Application\Helper\User as UserHelper;
 use OxidEsales\Eshop\Core\Field;
 use OxidEsales\Eshop\Core\Registry;
 use OxidEsales\EshopCommunity\Application\Model\Country;
@@ -47,11 +45,12 @@ class User
      */
     public function splitStreet($aStreet)
     {
-        preg_match('#^([\w\ß[:punct:] ]+) ([0-9]{1,5}\s?[\w[:punct:]\-/]*)$#', $aStreet[0], $aMatch);
+        $sStreetLine = $aStreet[0];
+        preg_match('#^([\pL\pN[:punct:] ]+) ([0-9]{1,5}\s?[\pL\pN[:punct:]\-/]*)$#u', $sStreetLine, $aMatch); // u: umlauts and accents
         unset($aStreet[0]);
 
         return array(
-            'street' => isset($aMatch[1]) ? $aMatch[1] : $aStreet[0],
+            'street' => isset($aMatch[1]) ? $aMatch[1] : $sStreetLine,
             'number' => isset($aMatch[2]) ? $aMatch[2] : '',
             'addinfo' => !empty($aStreet) ? implode(' ', $aStreet) : '',
         );
@@ -100,86 +99,6 @@ class User
     }
 
     /**
-     * Generates a new dummy-user
-     *
-     * @param  bool $blSaveUser false = user is only needed temporarily (i.e. for determining the delivery methods)
-     * @return \OxidEsales\Eshop\Application\Model\User
-     */
-    protected function getDummyUser($blSaveUser = true)
-    {
-        $oUser = oxNew(\OxidEsales\Eshop\Application\Model\User::class);
-
-        // setting object id as it is requested later while processing user object
-        $oUser->setId(\OxidEsales\Eshop\Core\UtilsObject::getInstance()->generateUID());
-
-        $this->setInitialDeliveryData($oUser);
-
-        $sApplePayEmail = $this->getApplePayEmailAddress();
-        if (!empty($sApplePayEmail)) {
-            $oUser->oxuser__oxusername = new Field($sApplePayEmail);
-            $this->updateUserFromApplePayData($oUser);
-            if ($blSaveUser === true && empty($this->getUserIdByEmail($sApplePayEmail))) {
-                $oUser->save();
-            }
-        }
-
-        $oUser->mollieSetAutoGroups();
-
-        return $oUser;
-    }
-
-    /**
-     * Sets delivery information with zip, city and country given by apple pay initially
-     *
-     * @param  \OxidEsales\Eshop\Application\Model\User $oUser
-     * @return void
-     */
-    public function setInitialDeliveryData(&$oUser)
-    {
-        $oRequest = Registry::getRequest();
-        $sCountryCode = $oRequest->getRequestEscapedParameter('countryCode');
-        if (!empty($sCountryCode)) {
-            $oUser->oxuser__oxcity = new Field($oRequest->getRequestEscapedParameter('city'));
-            $oUser->oxuser__oxzip = new Field($oRequest->getRequestEscapedParameter('zip'));
-
-            $country = oxNew(\OxidEsales\Eshop\Application\Model\Country::class);
-            $countryId = $country->getIdByCode($sCountryCode);
-            $oUser->oxuser__oxcountryid = new Field($countryId);
-        } else {
-            $oHomeCountry = DeliverySet::getInstance()->getHomeCountry();
-            if ($oHomeCountry !== false) {
-                $oUser->oxuser__oxcountryid = new Field($oHomeCountry->getId());
-            }
-        }
-    }
-
-    /**
-     * Updates user object with address data from apple pay
-     *
-     * @param  \OxidEsales\Eshop\Application\Model\User $oUser
-     * @return void
-     */
-    protected function updateUserFromApplePayData(&$oUser)
-    {
-        $aBillingContact = Registry::getRequest()->getRequestEscapedParameter('billingContact');
-        if (!empty($aBillingContact)) {
-            // bill address
-            $oUser->oxuser__oxfname = new Field($aBillingContact['givenName']);
-            $oUser->oxuser__oxlname = new Field($aBillingContact['familyName']);
-
-            $aBillingStreetSplitInfo = UserHelper::getInstance()->splitStreet($aBillingContact['addressLines']);
-            $oUser->oxuser__oxstreet = new Field($aBillingStreetSplitInfo['street']);
-            $oUser->oxuser__oxstreetnr = new Field($aBillingStreetSplitInfo['number']);
-            $oUser->oxuser__oxaddinfo = new Field($aBillingStreetSplitInfo['addinfo']);
-            $oUser->oxuser__oxcity = new Field($aBillingContact['locality']);
-            $oUser->oxuser__oxcountryid = new Field(oxNew(Country::class)->getIdByCode($aBillingContact['countryCode']));
-            $oUser->oxuser__oxstateid = new Field(UserHelper::getInstance()->getStateFromAdministrativeArea($aBillingContact['administrativeArea']));
-            $oUser->oxuser__oxzip = new Field($aBillingContact['postalCode']);
-            $oUser->oxuser__oxsal = new Field(UserHelper::getInstance()->getSalByFirstname($aBillingContact['givenName']));
-        }
-    }
-
-    /**
      * Returns billing country code of current basket
      *
      * @param  Basket $oBasket
@@ -196,56 +115,29 @@ class User
     }
 
     /**
-     * Checks request if shipping contact email is given and returns it.
-     * Returns false otherwise
+     * Tries to find the user in the database
      *
-     * @return string|false
-     */
-    protected function getApplePayEmailAddress()
-    {
-        $aShippingContact = Registry::getRequest()->getRequestEscapedParameter('shippingContact');
-        if (!empty($aShippingContact) && !empty($aShippingContact['emailAddress'])) {
-            return $aShippingContact['emailAddress'];
-        }
-        return false;
-    }
-
-    /**
-     * Tries to find the user in thedatabase
-     *
-     * @param  string $sApplePayEmail
+     * @param  string $sEmail
      * @return string|false
      * @throws \OxidEsales\Eshop\Core\Exception\DatabaseConnectionException
      */
-    protected function getUserIdByEmail($sApplePayEmail)
+    protected function getUserIdByEmail($sEmail)
     {
         $sShopId = Registry::getConfig()->getShopId();
 
         $sQuery = "SELECT oxid FROM oxuser WHERE oxusername = ? AND oxshopid = ? LIMIT 1";
-        return \OxidEsales\Eshop\Core\DatabaseProvider::getDb()->getOne($sQuery, [$sApplePayEmail, $sShopId]);
-    }
-
-    /**
-     * Checks if the user is a guest account (no password, no admin rights)
-     * Same rule as in OXID core User::checkIfEmailExists() for guest orders
-     *
-     * @param  \OxidEsales\Eshop\Application\Model\User $oUser
-     * @return bool
-     */
-    protected function isGuestAccount($oUser)
-    {
-        return empty($oUser->getFieldData('oxpassword')) && $oUser->getFieldData('oxrights') == 'user';
+        return \OxidEsales\Eshop\Core\DatabaseProvider::getDb()->getOne($sQuery, [$sEmail, $sShopId]);
     }
 
     /**
      * Loads the user with the given email
      *
-     * @param  string $sApplePayEmail
+     * @param  string $sEmail
      * @return \OxidEsales\Eshop\Application\Model\User|false
      */
-    protected function loadUserByEmail($sApplePayEmail)
+    protected function loadUserByEmail($sEmail)
     {
-        $sUserId = $this->getUserIdByEmail($sApplePayEmail);
+        $sUserId = $this->getUserIdByEmail($sEmail);
         if (!empty($sUserId)) {
             $oUser = oxNew(\OxidEsales\Eshop\Application\Model\User::class);
             if ($oUser->load($sUserId)) {
@@ -256,71 +148,109 @@ class User
     }
 
     /**
-     * Tries to load an existing guest account by email
-     * Customer accounts are only used when the customer is logged in
+     * Returns the value of a Mollie address object as string
      *
-     * @param  string $sApplePayEmail
-     * @return \OxidEsales\Eshop\Application\Model\User|false
+     * @param  object $oMollieAddress
+     * @param  string $sName
+     * @return string
      */
-    protected function getExistingUser($sApplePayEmail)
+    protected function getMollieAddressValue($oMollieAddress, $sName)
     {
-        $oUser = $this->loadUserByEmail($sApplePayEmail);
-        if ($oUser !== false && $this->isGuestAccount($oUser) === true) {
-            return $oUser;
+        if (isset($oMollieAddress->$sName)) {
+            return (string)$oMollieAddress->$sName;
         }
-        return false;
+        return '';
     }
 
     /**
-     * Returns true if no user is logged in and the ApplePay email belongs to a customer account
-     * In that case the customer has to log in first
+     * Converts an address of the Mollie API (i.e. billingAddress of a payment) to Oxid address fields
+     * The keys are the field names without prefix, i.e. "fname" for oxuser__oxfname, oxorder__oxbillfname and oxorder__oxdelfname
      *
-     * @return bool
+     * @param  object $oMollieAddress
+     * @return array
      */
-    public function isLoginNeededForApplePayEmail()
+    public function getAddressFieldsFromMollieAddress($oMollieAddress)
     {
-        if (Registry::getConfig()->getActiveView()->getUser()) {
-            return false;
+        $aStreet = $this->splitStreet([$this->getMollieAddressValue($oMollieAddress, 'streetAndNumber')]);
+
+        $sAddInfo = $this->getMollieAddressValue($oMollieAddress, 'streetAdditional');
+        if ($sAddInfo === '') {
+            $sAddInfo = $aStreet['addinfo'];
         }
 
-        $sApplePayEmail = $this->getApplePayEmailAddress();
-        if ($sApplePayEmail === false) {
-            return false;
+        $sFirstname = $this->getMollieAddressValue($oMollieAddress, 'givenName');
+
+        $sCountryId = '';
+        $sCountryCode = $this->getMollieAddressValue($oMollieAddress, 'country');
+        if ($sCountryCode !== '') {
+            $sCountryId = (string)oxNew(Country::class)->getIdByCode($sCountryCode);
         }
 
-        $oUser = $this->loadUserByEmail($sApplePayEmail);
-        return $oUser !== false && $this->isGuestAccount($oUser) === false;
+        return [
+            'company' => $this->getMollieAddressValue($oMollieAddress, 'organizationName'),
+            'fname' => $sFirstname,
+            'lname' => $this->getMollieAddressValue($oMollieAddress, 'familyName'),
+            'street' => $aStreet['street'],
+            'streetnr' => $aStreet['number'],
+            'addinfo' => $sAddInfo,
+            'zip' => $this->getMollieAddressValue($oMollieAddress, 'postalCode'),
+            'city' => $this->getMollieAddressValue($oMollieAddress, 'city'),
+            'countryid' => $sCountryId,
+            'stateid' => (string)$this->getStateFromAdministrativeArea($this->getMollieAddressValue($oMollieAddress, 'region')),
+            'fon' => $this->getMollieAddressValue($oMollieAddress, 'phone'),
+            'sal' => (string)$this->getSalByFirstname($sFirstname),
+        ];
     }
 
     /**
-     * Returns user for apple pay payment
-     * 1. Trys to use currently active shop user
-     * 2. Trys to load existing guest account by ApplePay email
-     * 3. Creates dummy user by given ApplePay information
+     * Returns the billing address of a payment of the express component
+     * PayPal only returns the email address as billing address, the shipping address is used as billing address then
+     * Returns false if the payment has no billing address
      *
-     * @param  bool $blIsDeliveryMethodCall
+     * @param  object $oMolliePayment
+     * @return object|false
+     */
+    public function getBillingAddressFromMolliePayment($oMolliePayment)
+    {
+        if (empty($oMolliePayment->billingAddress)) {
+            return false;
+        }
+
+        $oBillingAddress = $oMolliePayment->billingAddress;
+        if (empty($oBillingAddress->streetAndNumber) && !empty($oMolliePayment->shippingAddress)) {
+            $oAddress = clone $oMolliePayment->shippingAddress;
+            $oAddress->email = $this->getMollieAddressValue($oBillingAddress, 'email');
+            return $oAddress;
+        }
+        return $oBillingAddress;
+    }
+
+    /**
+     * Returns the user for the order of an express payment when the customer was not logged in
+     * An existing user with the email address from the wallet is used without changing it. The email address comes
+     * from the payment at Mollie (not from the browser) and the order confirmation is sent to this address.
+     * Otherwise a new guest account is created with the billing address from the wallet.
+     *
+     * @param  object $oBillingAddress billing address of the Mollie payment, contains the email address
      * @return \OxidEsales\Eshop\Application\Model\User
      */
-    public function getApplePayUser($blIsDeliveryMethodCall = false)
+    public function getExpressOrderUser($oBillingAddress)
     {
-        $oUser = Registry::getConfig()->getActiveView()->getUser();
-        if (!$oUser) {
-            $oUser = false;
-            $sApplePayEmail = $this->getApplePayEmailAddress();
-            if ($sApplePayEmail !== false) {
-                $oUser = $this->getExistingUser($sApplePayEmail);
-            }
+        $oUser = $this->loadUserByEmail($oBillingAddress->email);
+        if ($oUser !== false) {
+            return $oUser;
         }
 
-        if ($oUser === false) {
-            // The user is only saved when the order is created, not when the delivery methods are determined
-            $oUser = $this->getDummyUser($blIsDeliveryMethodCall === false);
-        } else {
-            if ($blIsDeliveryMethodCall === true) {
-                $this->setInitialDeliveryData($oUser);
-            }
-            $this->updateUserFromApplePayData($oUser);
+        $oUser = oxNew(\OxidEsales\Eshop\Application\Model\User::class);
+        $oUser->setId(\OxidEsales\Eshop\Core\UtilsObject::getInstance()->generateUID());
+        $oUser->oxuser__oxusername = new Field($oBillingAddress->email);
+        $oUser->oxuser__oxshopid = new Field(Registry::getConfig()->getShopId());
+        foreach ($this->getAddressFieldsFromMollieAddress($oBillingAddress) as $sField => $sValue) {
+            $oUser->{'oxuser__ox'.$sField} = new Field($sValue);
         }
+        $oUser->save();
+        $oUser->mollieSetAutoGroups();
+
         return $oUser;
     }
 

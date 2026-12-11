@@ -89,7 +89,7 @@ class DeliverySetTest extends UnitTestCase
         $oUser = $this->getMockBuilder(User::class)->disableOriginalConstructor()->getMock();
 
         $oDeliverySetHelper = DeliverySet::getInstance();
-        $result = $oDeliverySetHelper->isDeliverySetAvailableWithPaymentType("shipSetId", $oBasket, $oUser);
+        $result = $oDeliverySetHelper->isDeliverySetAvailableWithPaymentType("shipSetId", $oBasket, $oUser, ['mollieapplepay']);
 
         $this->assertTrue($result);
     }
@@ -107,9 +107,27 @@ class DeliverySetTest extends UnitTestCase
         $oUser = $this->getMockBuilder(User::class)->disableOriginalConstructor()->getMock();
 
         $oDeliverySetHelper = DeliverySet::getInstance();
-        $result = $oDeliverySetHelper->isDeliverySetAvailableWithPaymentType("shipSetId", $oBasket, $oUser);
+        $result = $oDeliverySetHelper->isDeliverySetAvailableWithPaymentType("shipSetId", $oBasket, $oUser, ['mollieapplepay']);
 
         $this->assertFalse($result);
+    }
+
+    public function testIsDeliverySetAvailableWithPaymentTypeList()
+    {
+        $oPaymentList = $this->getMockBuilder(\OxidEsales\Eshop\Application\Model\PaymentList::class)->disableOriginalConstructor()->getMock();
+        $oPaymentList->method('getPaymentList')->willReturn(['molliecreditcard' => true, 'molliepaypal' => true]);
+
+        Registry::set(\OxidEsales\Eshop\Application\Model\PaymentList::class, $oPaymentList);
+
+        $oBasket = $this->getMockBuilder(Basket::class)->disableOriginalConstructor()->getMock();
+        $oBasket->method('getPriceForPayment')->willReturn(10);
+
+        $oUser = $this->getMockBuilder(User::class)->disableOriginalConstructor()->getMock();
+
+        $oDeliverySetHelper = DeliverySet::getInstance();
+
+        $this->assertTrue($oDeliverySetHelper->isDeliverySetAvailableWithPaymentType("shipSetId", $oBasket, $oUser, ['mollieapplepay', 'molliepaypal']));
+        $this->assertFalse($oDeliverySetHelper->isDeliverySetAvailableWithPaymentType("shipSetId", $oBasket, $oUser, ['mollieapplepay', 'molliegooglepay']));
     }
 
     public function testGetDeliveryMethods()
@@ -127,7 +145,7 @@ class DeliverySetTest extends UnitTestCase
         $oUser = $this->getMockBuilder(User::class)->disableOriginalConstructor()->getMock();
 
         $oDeliverySetHelper = DeliverySet::getInstance();
-        $result = $oDeliverySetHelper->getDeliveryMethods($oUser, $this->getBasketMock());
+        $result = $oDeliverySetHelper->getDeliveryMethods($oUser, $this->getBasketMock(), ['mollieapplepay']);
 
         $this->assertCount(1, $result);
     }
@@ -146,7 +164,7 @@ class DeliverySetTest extends UnitTestCase
         $oUser = $this->getMockBuilder(User::class)->disableOriginalConstructor()->getMock();
 
         $oDeliverySetHelper = DeliverySet::getInstance();
-        $result = $oDeliverySetHelper->getDeliveryMethods($oUser, $this->getBasketMock());
+        $result = $oDeliverySetHelper->getDeliveryMethods($oUser, $this->getBasketMock(), ['mollieapplepay']);
 
         $this->assertCount(1, $result);
     }

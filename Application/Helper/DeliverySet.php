@@ -36,25 +36,6 @@ class DeliverySet
     }
 
     /**
-     * Returns object of the configured home country
-     *
-     * @return bool|object
-     */
-    public function getHomeCountry()
-    {
-        $aHomeCountries = Registry::getConfig()->getConfigParam('aHomeCountry');
-        if (!empty($aHomeCountries)) {
-            $sCountryId = current($aHomeCountries); // get first element
-
-            $oCountry = oxNew(\OxidEsales\Eshop\Application\Model\Country::class);
-            if ($oCountry->load($sCountryId)) {
-                return $oCountry;
-            }
-        }
-        return false;
-    }
-
-    /**
      * Calculates the price for a given deliveryset
      *
      * @param  string $sDeliverySetId
@@ -94,18 +75,21 @@ class DeliverySet
     }
 
     /**
-     * Checks if Apple Pay is enabled for given deliveryset
+     * Checks if at least one of the given payment methods is enabled for given deliveryset
      *
      * @param  string $sShipSetId
      * @param  \OxidEsales\Eshop\Application\Model\Basket $oBasket
      * @param  \OxidEsales\Eshop\Application\Model\User $oUser
+     * @param  array $aPaymentIds
      * @return bool
      */
-    public function isDeliverySetAvailableWithPaymentType($sShipSetId, $oBasket, $oUser)
+    public function isDeliverySetAvailableWithPaymentType($sShipSetId, $oBasket, $oUser, $aPaymentIds)
     {
         $aPaymentList = \OxidEsales\Eshop\Core\Registry::get(\OxidEsales\Eshop\Application\Model\PaymentList::class)->getPaymentList($sShipSetId, $oBasket->getPriceForPayment(), $oUser);
-        if (array_key_exists('mollieapplepay', $aPaymentList)) {
-            return true;
+        foreach ($aPaymentIds as $sPaymentId) {
+            if (array_key_exists($sPaymentId, $aPaymentList)) {
+                return true;
+            }
         }
         return false;
     }
@@ -131,13 +115,14 @@ class DeliverySet
     }
 
     /**
-     * Returns array of all applying delivery methods
+     * Returns array of all applying delivery methods which can be used with at least one of the given payment methods
      *
      * @param  \OxidEsales\Eshop\Application\Model\User $oUser
      * @param  \OxidEsales\Eshop\Application\Model\Basket $oBasket
+     * @param  array $aPaymentIds
      * @return array
      */
-    public function getDeliveryMethods($oUser, $oBasket)
+    public function getDeliveryMethods($oUser, $oBasket, $aPaymentIds)
     {
         // load sets, active set, and active set payment list
         list($aAllSets, $sActShipSet, $aPaymentList) =
@@ -147,9 +132,9 @@ class DeliverySet
 
         $aDelMethods = array();
         foreach ($aAllSets as $oDelSet) {
-            if ($this->isDeliverySetAvailableWithPaymentType($oDelSet->oxdeliveryset__oxid->value, $oBasket, $oUser) === true) {
+            if ($this->isDeliverySetAvailableWithPaymentType($oDelSet->oxdeliveryset__oxid->value, $oBasket, $oUser, $aPaymentIds) === true) {
                 $aDelMethods[] = array(
-                    'label' => $oDelSet->oxdeliveryset__oxtitle->value,
+                    'label' => $oDelSet->oxdeliveryset__oxtitle->rawValue,
                     'detail' => '',
                     'amount' => $this->calcDeliveryPrice($oDelSet->oxdeliveryset__oxid->value, $oUser, $oBasket),
                     'identifier' => $oDelSet->oxdeliveryset__oxid->value,
@@ -158,7 +143,7 @@ class DeliverySet
         }
 
         // ShipSet may be changed inside of  OxidCore function getDeliveryList used in calcDeliveryPrice
-        // this would have undesired sideeffects together with the ApplePay integration
+        // this would change the shipping set of the customer's basket
         \OxidEsales\Eshop\Core\Registry::getSession()->setVariable('sShipSet', $sShippingIdPre);
 
         if ($oBasket->getShippingId()) {

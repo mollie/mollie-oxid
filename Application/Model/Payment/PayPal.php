@@ -38,6 +38,13 @@ class PayPal extends Base
     protected $sCustomFrontendTemplate = 'molliepaypal.tpl';
 
     /**
+     * Wallet code of the Mollie express component
+     *
+     * @var string|false
+     */
+    protected $sExpressWallet = 'paypal';
+
+    /**
      * Return parameters specific to the given payment type, if existing
      *
      * @param Order $oOrder

@@ -19,6 +19,7 @@ class Scheduler
         FinishOrders::class,
         SecondChance::class,
         OrderShipment::class,
+        ExpressSessionCleanup::class,
     ];
 
     /**
