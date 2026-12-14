@@ -34,10 +34,47 @@
     var groupCounter = 0;
 
     /**
+     * A transformed element is the frame of fixed elements in it. This applies to ancestors of the buttons as well,
+     * i.e. the dropdown of the mini basket, which Bootstrap positions with a transform (Popper). While the wallet dialog
+     * is shown, the transform of these ancestors is removed and their position is kept with margins instead.
+     *
+     * @param {HTMLElement} container
+     * @return {Function} restores the styles of the ancestors
+     */
+    function releaseTransformedAncestors(container) {
+        var changed = [];
+        for (var element = container.parentElement; element !== null && element !== document.body; element = element.parentElement) {
+            var style = window.getComputedStyle(element);
+            if (style.transform === 'none' && style.willChange.indexOf('transform') === -1) {
+                continue;
+            }
+
+            var before = element.getBoundingClientRect();
+            changed.push({element: element, style: element.getAttribute('style')});
+            element.style.transform = 'none';
+            element.style.willChange = 'auto';
+            var after = element.getBoundingClientRect();
+            element.style.marginLeft = (parseFloat(style.marginLeft) + before.left - after.left) + 'px';
+            element.style.marginTop = (parseFloat(style.marginTop) + before.top - after.top) + 'px';
+        }
+
+        return function () {
+            changed.forEach(function (item) {
+                if (item.style === null) {
+                    item.element.removeAttribute('style');
+                } else {
+                    item.element.setAttribute('style', item.style);
+                }
+            });
+        };
+    }
+
+    /**
      * Mollie shows the wallet dialog (i.e. the QR code of Apple Pay) by switching the iframe of the buttons to
      * position: fixed. The buttons are scaled down with a transform in mollie.css, but a transformed element is the
      * frame of fixed elements in it, so the dialog would only cover a scaled area next to the buttons.
-     * The container gets a class while the iframe is fixed, the scaling is removed for this time.
+     * The container gets a class while the iframe is fixed, the scaling is removed for this time. Transformed
+     * ancestors are released as well (see releaseTransformedAncestors).
      *
      * @param {HTMLElement} container
      * @param {HTMLElement} target element the component is mounted into
@@ -51,14 +88,18 @@
         }
 
         var isFullScreen = false;
+        var restoreAncestors = null;
         var update = function () {
             var wasFullScreen = isFullScreen;
             isFullScreen = window.getComputedStyle(iframe).position === 'fixed';
             container.classList.toggle('mollie-express-fullscreen', isFullScreen);
             if (wasFullScreen === false && isFullScreen === true) {
+                restoreAncestors = releaseTransformedAncestors(container);
                 onOpen();
             }
             if (wasFullScreen === true && isFullScreen === false) {
+                restoreAncestors();
+                restoreAncestors = null;
                 onClose();
             }
         };
