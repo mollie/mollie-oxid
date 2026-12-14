@@ -1137,6 +1137,9 @@ class Order extends Order_parent
     public function mollieCanCancelOrderBecauseExpired()
     {
         $oTransaction = $this->mollieGetTransaction(false);
+        if (empty($oTransaction)) { // the payment could not be loaded from Mollie, the order is not cancelled then
+            return false;
+        }
         if ($oTransaction->isAuthorized() === true || $oTransaction->isPaid() === true) {
             return false;
         }

@@ -830,6 +830,15 @@ class OrderTest extends UnitTestCase
         $this->assertTrue($oOrder->mollieIsOrderInUnfinishedState());
     }
 
+    public function testMollieCanCancelOrderBecauseExpiredTransactionNotLoaded()
+    {
+        // i.e. the payment belongs to another Mollie account
+        $oOrder = $this->getMockBuilder(\Mollie\Payment\extend\Application\Model\Order::class)->disableOriginalConstructor()->setMethods(['mollieGetTransaction'])->getMock();
+        $oOrder->method('mollieGetTransaction')->willReturn(false);
+
+        $this->assertFalse($oOrder->mollieCanCancelOrderBecauseExpired());
+    }
+
     public function testMollieRecreateBasket()
     {
         $oOrderarticle = $this->getMockBuilder(OrderArticle::class)->disableOriginalConstructor()->getMock();

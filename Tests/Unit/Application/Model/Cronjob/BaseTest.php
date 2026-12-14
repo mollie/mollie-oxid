@@ -14,4 +14,13 @@ class BaseTest extends UnitTestCase
 
         $this->assertFalse($result);
     }
+
+    public function testStartCronjobError()
+    {
+        // an error in one cronjob must not stop the following cronjobs
+        $oCronjob = $this->getMockBuilder(Base::class)->setMethods(['handleCronjob'])->getMock();
+        $oCronjob->method('handleCronjob')->willThrowException(new \Error('Test-Error'));
+
+        $this->assertFalse($oCronjob->startCronjob());
+    }
 }
