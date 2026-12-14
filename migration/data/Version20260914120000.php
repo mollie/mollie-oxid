@@ -35,6 +35,6 @@ class Version20260914120000 extends BaseMigration
      */
     protected function addNewColumns(Schema $schema): void
     {
-        $this->addColumnIfNotExists($schema, 'oxorder', 'MOLLIEORDERMAILSENT', Types::DATETIME_MUTABLE, ['columnDefinition' => 'datetime NOT NULL', 'default' => '0000-00-00 00:00:00']);
+        $this->addColumnIfNotExists($schema, 'oxorder', 'MOLLIEORDERMAILSENT', Types::DATETIME_MUTABLE, ['columnDefinition' => "datetime NOT NULL DEFAULT '0000-00-00 00:00:00'", 'default' => '0000-00-00 00:00:00']);
     }
 }
