@@ -203,14 +203,31 @@ class Order extends Order_parent
 
                 DatabaseProvider::getDb()->Execute("UPDATE oxorder SET mollieshipmenthasbeenmarked = 1 WHERE oxid = ?", array($this->getId()));
             } elseif ($oMollieApiOrder instanceof \Mollie\Api\Resources\Payment && $oPaymentModel->isShippedCaptureSupported() === true && $this->mollieIsManualCaptureMethod() === true) {
-                $oResponse = $this->mollieCaptureOrder();
-                $oRequestLog->logRequest([], $oResponse, $this->getId(), $this->getConfig()->getShopId());
+                // The payment may already have been captured completely, i.e. by the capture cronjob or in the admin
+                if ($this->mollieIsPaymentFullyCaptured($oMollieApiOrder) === false) {
+                    $oResponse = $this->mollieCaptureOrder(); // captures the remaining amount
+                    $oRequestLog->logRequest([], $oResponse, $this->getId(), $this->getConfig()->getShopId());
+                }
 
-                DatabaseProvider::getDb()->Execute("UPDATE oxorder SET mollieshipmenthasbeenmarked = 1 WHERE oxid = ?", array($this->getId()));
+                DatabaseProvider::getDb()->Execute("UPDATE oxorder SET mollieshipmenthasbeenmarked = 1, molliewascaptured = 1 WHERE oxid = ?", array($this->getId()));
             }
         } catch (Exception $exc) {
             $oRequestLog->logExceptionResponse([], $exc->getCode(), $exc->getMessage(), 'shipAll', $this->getId(), $this->getConfig()->getShopId());
         }
+    }
+
+    /**
+     * Returns if the whole amount of the payment has been captured
+     *
+     * @param  \Mollie\Api\Resources\Payment $oMolliePayment
+     * @return bool
+     */
+    protected function mollieIsPaymentFullyCaptured($oMolliePayment)
+    {
+        if ($oMolliePayment->getAmountCaptured() >= (float)$oMolliePayment->amount->value) {
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -1098,8 +1115,9 @@ class Order extends Order_parent
     public function mollieIsOrderInUnfinishedState()
     {
         if ($this->oxorder__oxtransstatus->value == "NOT_FINISHED") {
-            // If order is paid, the webhook already put the order in the processing status
-            if ($this->oxorder__oxfolder->value == Registry::getConfig()->getShopConfVar('sMollieStatusProcessing')) {
+            // If order is paid, the webhook already marked the order as paid and put it in the processing status
+            // The folder alone is not enough, because the processing folder can be configured to be the same as the pending folder
+            if ($this->oxorder__oxpaid->value != '0000-00-00 00:00:00' && $this->oxorder__oxfolder->value == Registry::getConfig()->getShopConfVar('sMollieStatusProcessing')) {
                 return true;
             }
 
