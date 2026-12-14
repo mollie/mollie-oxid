@@ -122,9 +122,15 @@
         </table>
     </fieldset>
     [{if $oView->isTransactionUsable() === false}]
+        [{assign var="sTransactionLoadError" value=$oView->getTransactionLoadError()}]
         <fieldset class="refundNotice message">
             <strong>[{oxmultilang ident="MOLLIE_NOTICE"}]</strong>
-            [{oxmultilang ident="MOLLIE_TRANSACTION_NOT_USABLE"}]
+            [{if $sTransactionLoadError}]
+                [{oxmultilang ident="MOLLIE_TRANSACTION_NOT_LOADABLE"}]<br>
+                [{oxmultilang ident="MOLLIE_ERROR_MESSAGE"}]: [{$sTransactionLoadError|escape}]
+            [{else}]
+                [{oxmultilang ident="MOLLIE_TRANSACTION_NOT_USABLE"}]
+            [{/if}]
         </fieldset>
     [{else}]
         [{if $oView->getErrorMessage() != false}]

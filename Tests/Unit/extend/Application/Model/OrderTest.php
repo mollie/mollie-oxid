@@ -74,6 +74,103 @@ class OrderTest extends UnitTestCase
         Payment::destroyInstance();
     }
 
+    public function testMollieMarkOrderAsShippedPaymentAlreadyCaptured()
+    {
+        $oOrder = $this->getShippedCaptureTestOrder(43.80, 43.80);
+        $oOrder->expects($this->never())->method('mollieCaptureOrder');
+
+        $oOrder->mollieMarkOrderAsShipped();
+
+        $this->assertShippedCaptureFlags($oOrder->getId());
+        $this->deleteShippedCaptureTestOrder($oOrder);
+    }
+
+    public function testMollieMarkOrderAsShippedPaymentPartiallyCaptured()
+    {
+        $oOrder = $this->getShippedCaptureTestOrder(43.80, 20.00);
+        $oOrder->expects($this->once())->method('mollieCaptureOrder')->willReturn(null);
+
+        $oOrder->mollieMarkOrderAsShipped();
+
+        $this->assertShippedCaptureFlags($oOrder->getId());
+        $this->deleteShippedCaptureTestOrder($oOrder);
+    }
+
+    public function testMollieMarkOrderAsShippedPaymentNotCaptured()
+    {
+        $oOrder = $this->getShippedCaptureTestOrder(43.80, 0);
+        $oOrder->expects($this->once())->method('mollieCaptureOrder')->willReturn(null);
+
+        $oOrder->mollieMarkOrderAsShipped();
+
+        $this->assertShippedCaptureFlags($oOrder->getId());
+        $this->deleteShippedCaptureTestOrder($oOrder);
+    }
+
+    /**
+     * Saved Klarna order with manual capture, payment of the Payments API with the given amounts
+     *
+     * @param  float $dAmount
+     * @param  float $dAmountCaptured
+     * @return \PHPUnit\Framework\MockObject\MockObject|\Mollie\Payment\extend\Application\Model\Order
+     */
+    protected function getShippedCaptureTestOrder($dAmount, $dAmountCaptured)
+    {
+        Payment::destroyInstance();
+
+        $oApiPayment = $this->getMockBuilder(\Mollie\Api\Resources\Payment::class)->disableOriginalConstructor()->setMethods(['getAmountCaptured'])->getMock();
+        $oApiPayment->method('getAmountCaptured')->willReturn((float)$dAmountCaptured);
+        $oApiPayment->amount = (object)['value' => number_format($dAmount, 2, '.', ''), 'currency' => 'EUR'];
+
+        $oApiEndpoint = $this->getMockBuilder(\Mollie\Api\Endpoints\PaymentEndpoint::class)->disableOriginalConstructor()->getMock();
+        $oApiEndpoint->method('get')->willReturn($oApiPayment);
+
+        $oPaymentModel = $this->getMockBuilder(\Mollie\Payment\Application\Model\Payment\Klarna::class)->disableOriginalConstructor()->getMock();
+        $oPaymentModel->method('getApiEndpointByOrder')->willReturn($oApiEndpoint);
+        $oPaymentModel->method('isShippedCaptureSupported')->willReturn(true);
+
+        $oPaymentHelper = $this->getMockBuilder(Payment::class)->disableOriginalConstructor()->getMock();
+        $oPaymentHelper->method('getMolliePaymentModel')->willReturn($oPaymentModel);
+        $oPaymentHelper->method('isMolliePaymentMethod')->willReturn(true);
+        UtilsObject::setClassInstance(Payment::class, $oPaymentHelper);
+
+        $oRequestLog = $this->getMockBuilder(\Mollie\Payment\Application\Model\RequestLog::class)->disableOriginalConstructor()->getMock();
+        UtilsObject::setClassInstance(\Mollie\Payment\Application\Model\RequestLog::class, $oRequestLog);
+
+        $oOrder = $this->getMockBuilder(\Mollie\Payment\extend\Application\Model\Order::class)->setMethods(['mollieCaptureOrder'])->getMock();
+        $oOrder->setId('shippedCaptureTest');
+        $oOrder->oxorder__oxpaymenttype = new Field('mollieklarna');
+        $oOrder->oxorder__mollieapi = new Field('payment');
+        $oOrder->oxorder__molliecapturemethod = new Field('manual');
+        $oOrder->oxorder__oxtransid = new Field('tr_shippedCaptureTest');
+        $oOrder->save();
+        DatabaseProvider::getDb()->execute("UPDATE oxorder SET mollieshipmenthasbeenmarked = 0, molliewascaptured = 0 WHERE oxid = ?", [$oOrder->getId()]);
+
+        return $oOrder;
+    }
+
+    /**
+     * @param  string $sOrderId
+     * @return void
+     */
+    protected function assertShippedCaptureFlags($sOrderId)
+    {
+        $aRow = DatabaseProvider::getDb(DatabaseProvider::FETCH_MODE_ASSOC)->getRow("SELECT mollieshipmenthasbeenmarked, molliewascaptured FROM oxorder WHERE oxid = ?", [$sOrderId]);
+        $this->assertEquals(1, $aRow['mollieshipmenthasbeenmarked']);
+        $this->assertEquals(1, $aRow['molliewascaptured']);
+    }
+
+    /**
+     * @param  \Mollie\Payment\extend\Application\Model\Order $oOrder
+     * @return void
+     */
+    protected function deleteShippedCaptureTestOrder($oOrder)
+    {
+        $oOrder->delete();
+        UtilsObject::resetClassInstances();
+        Payment::destroyInstance();
+    }
+
     public function testMollieMarkOrderAsShippedNonMolliePayment()
     {
         $oOrder = new \Mollie\Payment\extend\Application\Model\Order();
@@ -671,10 +768,75 @@ class OrderTest extends UnitTestCase
 
         $oOrder->oxorder__oxtransstatus = new \OxidEsales\Eshop\Core\Field("NOT_FINISHED");
         $oOrder->oxorder__oxfolder = new \OxidEsales\Eshop\Core\Field($folder);
+        $oOrder->oxorder__oxpaid = new \OxidEsales\Eshop\Core\Field("2026-12-11 10:00:00");
 
         $result = $oOrder->mollieIsOrderInUnfinishedState();
 
         $this->assertTrue($result);
+    }
+
+    public function testMollieIsOrderInUnfinishedStateUnpaidInProcessingFolder()
+    {
+        // Pending and processing folder are configured to be the same folder
+        $oConfig = $this->getMockBuilder(Config::class)->disableOriginalConstructor()->getMock();
+        $oConfig->method('getShopConfVar')->willReturn("ORDERFOLDER_NEW");
+        Registry::set(Config::class, $oConfig);
+
+        $oOrder = new \Mollie\Payment\extend\Application\Model\Order();
+        $oOrder->oxorder__oxtransstatus = new Field("NOT_FINISHED");
+        $oOrder->oxorder__oxfolder = new Field("ORDERFOLDER_NEW");
+        $oOrder->oxorder__oxpaid = new Field("0000-00-00 00:00:00");
+        $oOrder->oxorder__molliecapturemethod = new Field("");
+
+        $this->assertFalse($oOrder->mollieIsOrderInUnfinishedState());
+    }
+
+    public function testMollieIsOrderInUnfinishedStateManualCaptureOpenInProcessingFolder()
+    {
+        // Pending and processing folder are configured to be the same folder
+        $oConfig = $this->getMockBuilder(Config::class)->disableOriginalConstructor()->getMock();
+        $oConfig->method('getShopConfVar')->willReturn("ORDERFOLDER_NEW");
+        Registry::set(Config::class, $oConfig);
+
+        $oTransaction = $this->getMockBuilder(\Mollie\Api\Resources\Payment::class)->disableOriginalConstructor()->getMock();
+        $oTransaction->method('isAuthorized')->willReturn(false);
+
+        $oOrder = $this->getMockBuilder(\Mollie\Payment\extend\Application\Model\Order::class)->disableOriginalConstructor()->setMethods(['mollieGetTransaction'])->getMock();
+        $oOrder->method('mollieGetTransaction')->willReturn($oTransaction);
+        $oOrder->oxorder__oxtransstatus = new Field("NOT_FINISHED");
+        $oOrder->oxorder__oxfolder = new Field("ORDERFOLDER_NEW");
+        $oOrder->oxorder__oxpaid = new Field("0000-00-00 00:00:00");
+        $oOrder->oxorder__molliecapturemethod = new Field("manual");
+
+        $this->assertFalse($oOrder->mollieIsOrderInUnfinishedState());
+    }
+
+    public function testMollieIsOrderInUnfinishedStateManualCaptureAuthorized()
+    {
+        $oConfig = $this->getMockBuilder(Config::class)->disableOriginalConstructor()->getMock();
+        $oConfig->method('getShopConfVar')->willReturn("ORDERFOLDER_FINISHED");
+        Registry::set(Config::class, $oConfig);
+
+        $oTransaction = $this->getMockBuilder(\Mollie\Api\Resources\Payment::class)->disableOriginalConstructor()->getMock();
+        $oTransaction->method('isAuthorized')->willReturn(true);
+
+        $oOrder = $this->getMockBuilder(\Mollie\Payment\extend\Application\Model\Order::class)->disableOriginalConstructor()->setMethods(['mollieGetTransaction'])->getMock();
+        $oOrder->method('mollieGetTransaction')->willReturn($oTransaction);
+        $oOrder->oxorder__oxtransstatus = new Field("NOT_FINISHED");
+        $oOrder->oxorder__oxfolder = new Field("ORDERFOLDER_NEW");
+        $oOrder->oxorder__oxpaid = new Field("0000-00-00 00:00:00");
+        $oOrder->oxorder__molliecapturemethod = new Field("manual");
+
+        $this->assertTrue($oOrder->mollieIsOrderInUnfinishedState());
+    }
+
+    public function testMollieCanCancelOrderBecauseExpiredTransactionNotLoaded()
+    {
+        // i.e. the payment belongs to another Mollie account
+        $oOrder = $this->getMockBuilder(\Mollie\Payment\extend\Application\Model\Order::class)->disableOriginalConstructor()->setMethods(['mollieGetTransaction'])->getMock();
+        $oOrder->method('mollieGetTransaction')->willReturn(false);
+
+        $this->assertFalse($oOrder->mollieCanCancelOrderBecauseExpired());
     }
 
     public function testMollieRecreateBasket()

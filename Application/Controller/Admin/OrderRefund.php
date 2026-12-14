@@ -42,6 +42,13 @@ class OrderRefund extends \OxidEsales\Eshop\Application\Controller\Admin\AdminDe
     protected $_oMollieApiOrder = null;
 
     /**
+     * Error message of Mollie when the transaction could not be loaded
+     *
+     * @var string|null
+     */
+    protected $sMollieApiOrderError = null;
+
+    /**
      * Flag if a successful refund was executed
      *
      * @var bool|null
@@ -657,12 +664,35 @@ class OrderRefund extends \OxidEsales\Eshop\Application\Controller\Admin\AdminDe
     protected function getMollieApiOrder($blRefresh = false)
     {
         if ($this->getOrder()->mollieGetPaymentTransactionId()) {
-            if ($this->_oMollieApiOrder === null || $blRefresh === true) {
-                $this->_oMollieApiOrder = $this->getMollieApiRequestModel()->get($this->getOrder()->oxorder__oxtransid->value, ["embed" => "payments"]);
+            if (($this->_oMollieApiOrder === null && $this->sMollieApiOrderError === null) || $blRefresh === true) {
+                try {
+                    $this->_oMollieApiOrder = $this->getMollieApiRequestModel()->get($this->getOrder()->oxorder__oxtransid->value, ["embed" => "payments"]);
+                    $this->sMollieApiOrderError = null;
+                } catch (\Exception $exc) { // i.e. the transaction was created with the API key of another Mollie account or profile
+                    $this->_oMollieApiOrder = null;
+                    $this->sMollieApiOrderError = $exc->getMessage();
+                    if ($exc instanceof ApiException) {
+                        $this->sMollieApiOrderError = $exc->getPlainMessage(); // without the timestamp
+                    }
+                }
             }
         }
 
         return $this->_oMollieApiOrder;
+    }
+
+    /**
+     * Returns the error message of Mollie when the transaction could not be loaded
+     *
+     * @return string|false
+     */
+    public function getTransactionLoadError()
+    {
+        $this->getMollieApiOrder();
+        if ($this->sMollieApiOrderError === null) {
+            return false;
+        }
+        return $this->sMollieApiOrderError;
     }
 
     /**

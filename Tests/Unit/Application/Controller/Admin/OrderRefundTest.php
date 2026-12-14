@@ -122,6 +122,53 @@ class OrderRefundTest extends UnitTestCase
         $this->assertFalse($result);
     }
 
+    public function testIsTransactionUsableTransactionNotLoadable()
+    {
+        // i.e. the transaction was created with the API key of another Mollie account
+        $oApiEndpoint = $this->getMockBuilder(PaymentEndpoint::class)->disableOriginalConstructor()->getMock();
+        $oApiEndpoint->expects($this->once())->method('get')->willThrowException(new \Mollie\Api\Exceptions\ApiException('No payment exists with token tr_test.'));
+
+        $oPaymentModel = $this->getMockBuilder(Creditcard::class)->disableOriginalConstructor()->getMock();
+        $oPaymentModel->method('getApiEndpointByOrder')->willReturn($oApiEndpoint);
+
+        $oOrder = $this->getMockBuilder(Order::class)->disableOriginalConstructor()->getMock();
+        $oOrder->method('__get')->willReturn(null);
+        $oOrder->method('mollieGetPaymentModel')->willReturn($oPaymentModel);
+        $oOrder->method('mollieGetPaymentTransactionId')->willReturn('tr_test');
+
+        UtilsObject::setClassInstance(Order::class, $oOrder);
+
+        $oController = new OrderRefund();
+        $oController->setEditObjectId('test');
+
+        $this->assertFalse($oController->isTransactionUsable());
+        $this->assertEquals('No payment exists with token tr_test.', $oController->getTransactionLoadError());
+    }
+
+    public function testGetTransactionLoadErrorTransactionLoaded()
+    {
+        $oApiPayment = $this->getMockBuilder(\Mollie\Api\Resources\Payment::class)->disableOriginalConstructor()->getMock();
+
+        $oApiEndpoint = $this->getMockBuilder(PaymentEndpoint::class)->disableOriginalConstructor()->getMock();
+        $oApiEndpoint->method('get')->willReturn($oApiPayment);
+
+        $oPaymentModel = $this->getMockBuilder(Creditcard::class)->disableOriginalConstructor()->getMock();
+        $oPaymentModel->method('getApiEndpointByOrder')->willReturn($oApiEndpoint);
+
+        $oOrder = $this->getMockBuilder(Order::class)->disableOriginalConstructor()->getMock();
+        $oOrder->method('__get')->willReturn(null);
+        $oOrder->method('mollieGetPaymentModel')->willReturn($oPaymentModel);
+        $oOrder->method('mollieGetPaymentTransactionId')->willReturn('tr_test');
+
+        UtilsObject::setClassInstance(Order::class, $oOrder);
+
+        $oController = new OrderRefund();
+        $oController->setEditObjectId('test');
+
+        $this->assertTrue($oController->isTransactionUsable());
+        $this->assertFalse($oController->getTransactionLoadError());
+    }
+
     public function testGetRefundType()
     {
         $expected = "quantity";

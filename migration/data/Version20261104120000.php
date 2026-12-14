@@ -33,6 +33,6 @@ class Version20261104120000 extends BaseMigration
      */
     protected function addNewColumns(Schema $schema): void
     {
-        $this->addColumnIfNotExists($schema, 'oxorder', 'MOLLIEFINISHPAYMENTTOKEN', Types::STRING, ['columnDefinition' => 'VARCHAR(64) CHARSET utf8 COLLATE utf8_general_ci NOT NULL', 'default' => '']);
+        $this->addColumnIfNotExists($schema, 'oxorder', 'MOLLIEFINISHPAYMENTTOKEN', Types::STRING, ['columnDefinition' => "VARCHAR(64) CHARSET utf8 COLLATE utf8_general_ci NOT NULL DEFAULT ''", 'default' => '']);
     }
 }
