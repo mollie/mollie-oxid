@@ -45,6 +45,9 @@ $aLang = array(
     'SHOP_MODULE_blMolliePaypalVaultIsActive'           => 'Fonction PayPal Vault active',
 
     'HELP_SHOP_MODULE_blMolliePaypalVaultIsActive'      => 'La fonction PayPal Vault est disponible uniquement en mode Live de Mollie (pas en mode Test). Pour des raisons techniques, la fonction ne fonctionne que pour les clients enregistrés et connectés (pas de commande invité).',
+    'SHOP_MODULE_GROUP_MOLLIE_WERO'                     => 'Wero',
+    'SHOP_MODULE_iMollieWeroReturnStatusWaitTime'       => 'Délai d\'attente du statut de paiement définitif au retour (millisecondes)',
+    'HELP_SHOP_MODULE_iMollieWeroReturnStatusWaitTime'  => 'Wero signale souvent un paiement refusé à Mollie peu de temps après la redirection du client vers la boutique. Tant que le statut n\'est pas définitif, le module l\'interroge de nouveau jusqu\'à l\'expiration de ce délai. Si le paiement est refusé pendant ce délai, le client est renvoyé vers le choix du moyen de paiement au lieu de la confirmation de commande. 0 = désactivé.',
     'HELP_SHOP_MODULE_blMollieShowIcons'                => 'Afficher les icônes de paiement sur le Checkout',
     'HELP_SHOP_MODULE_blMollieLogTransactionInfo'       => 'Le fichier de journalisation se trouve ici: SHOPROOT/log/MollieTransactions.log',
     'HELP_SHOP_MODULE_sMollieAutomaticRefundOnCancel'   => 'Si une commande est annulée, un remboursement automatique sera effectué pour une commande déjà capturée ou l’autorisation existante sera annulée. Cette fonction est uniquement disponible via la Payments API.',

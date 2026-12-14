@@ -182,6 +182,7 @@ ni costes de configuración. Solo va a pagar por las transacciones exitosas. Y s
         ['group' => 'MOLLIE_EXPRESS',           'name' => 'blMollieExpressOnDetails',           'type' => 'bool',       'value' => '1',         'position' => 260],
         ['group' => 'MOLLIE_EXPRESS',           'name' => 'blMollieExpressShowTermsHint',       'type' => 'bool',       'value' => '1',         'position' => 270],
         ['group' => 'MOLLIE_PAYPAL',            'name' => 'blMolliePaypalVaultIsActive',        'type' => 'bool',       'value' => '0',         'position' => 300],
+        ['group' => 'MOLLIE_WERO',              'name' => 'iMollieWeroReturnStatusWaitTime',    'type' => 'str',        'value' => '2000',      'position' => 400],
         ['group' => 'MOLLIE_PAYMENTLOGOS',      'name' => 'sMolliePaymentLogosPlaceholder',     'type' => 'str',        'value' => '',          'position' => 500],
     ]
 ];

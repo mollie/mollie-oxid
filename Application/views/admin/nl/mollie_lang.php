@@ -45,6 +45,9 @@ $aLang = array(
     'SHOP_MODULE_blMolliePaypalVaultIsActive'           => 'PayPal Vault-functie actief',
 
     'HELP_SHOP_MODULE_blMolliePaypalVaultIsActive'      => 'De PayPal Vault-functie is alleen beschikbaar in de live-modus van Mollie (niet in testmodus). Om technische redenen werkt de functie alleen voor aangemelde, geregistreerde klanten (geen gastbestellingen).',
+    'SHOP_MODULE_GROUP_MOLLIE_WERO'                     => 'Wero',
+    'SHOP_MODULE_iMollieWeroReturnStatusWaitTime'       => 'Wachttijd voor de definitieve betaalstatus bij terugkeer (milliseconden)',
+    'HELP_SHOP_MODULE_iMollieWeroReturnStatusWaitTime'  => 'Wero meldt een geweigerde betaling vaak pas kort nadat de klant is teruggeleid naar de shop aan Mollie. Zolang de status nog niet definitief is, vraagt de module deze opnieuw op totdat deze wachttijd is verstreken. Wordt de betaling binnen deze tijd geweigerd, dan keert de klant terug naar de keuze van de betaalmethode in plaats van naar de orderbevestiging. 0 = uitgeschakeld.',
     'HELP_SHOP_MODULE_blMollieShowIcons'                => 'Toon betaaliconen tijdens checkout',
     'HELP_SHOP_MODULE_blMollieLogTransactionInfo'       => 'Log file hier te vinden: SHOPROOT/log/MollieTransactions.log',
     'HELP_SHOP_MODULE_sMollieAutomaticRefundOnCancel'   => 'Als een bestelling wordt geannuleerd, wordt automatisch een terugbetaling uitgevoerd voor een reeds vastgelegde bestelling of wordt de bestaande autorisatie geannuleerd. Deze functie is alleen beschikbaar via de Payments API.',

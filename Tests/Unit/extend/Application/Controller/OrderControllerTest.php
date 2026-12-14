@@ -7,6 +7,7 @@ namespace Mollie\Payment\Tests\Unit\extend\Application\Controller;
 use Mollie\Payment\Application\Helper\PaymentFinishLink;
 use Mollie\Payment\Application\Model\Payment\Creditcard;
 use Mollie\Payment\Application\Model\Payment\Ideal;
+use Mollie\Payment\Application\Model\Payment\Wero;
 use OxidEsales\Eshop\Application\Model\Basket;
 use OxidEsales\Eshop\Application\Model\Order;
 use OxidEsales\Eshop\Application\Model\User;
@@ -380,6 +381,141 @@ class OrderControllerTest extends UnitTestCase
         $this->assertFalse($result);
         $this->assertEquals(-50, $aSessionVars['payerror']);
         $this->assertEquals(Registry::getLang()->translateString('MOLLIE_ERROR_ORDER_NOT_COMPLETED'), $aSessionVars['payerrortext']);
+    }
+
+    /**
+     * Prepares mocks for a return from Wero where the status is requested again on return
+     *
+     * @param  int   $iWaitTime config value of iMollieWeroReturnStatusWaitTime
+     * @param  array $aResults results of the processTransaction calls in the given order (the last one is repeated)
+     * @param  array $aSessionVars receives the variables written to the session
+     * @param  bool  $blRecheckNeeded return value of isStatusRecheckOnReturnNeeded of the payment model
+     * @return \Mollie\Payment\extend\Application\Controller\OrderController
+     */
+    protected function prepareWeroReturn($iWaitTime, $aResults, &$aSessionVars, $blRecheckNeeded = true)
+    {
+        UtilsObject::setClassInstance(\OxidEsales\Eshop\Application\Model\Payment::class, $this->getPaymentMock());
+
+        $oSession = $this->getMockBuilder(\OxidEsales\Eshop\Core\Session::class)->disableOriginalConstructor()->getMock();
+        $oSession->method('getVariable')->willReturn('12345');
+        $oSession->method('checkSessionChallenge')->willReturn(true);
+        $oSession->method('getBasket')->willReturn($this->getBasketMock());
+        $oSession->method('setVariable')->willReturnCallback(function ($sName, $sValue) use (&$aSessionVars) {
+            $aSessionVars[$sName] = $sValue;
+        });
+
+        Registry::set(\OxidEsales\Eshop\Core\Session::class, $oSession);
+
+        $oConfig = $this->getMockBuilder(\OxidEsales\Eshop\Core\Config::class)->disableOriginalConstructor()->getMock();
+        $oConfig->method('getShopId')->willReturn(1);
+        $oConfig->method('getConfigParam')->willReturnMap([
+            ['blConfirmAGB', null, false],
+            ['blEnableIntangibleProdAgreement', null, false],
+        ]);
+        $oConfig->method('getShopConfVar')->willReturnCallback(function ($sName) use ($iWaitTime) {
+            if ($sName == 'iMollieWeroReturnStatusWaitTime') {
+                return (string)$iWaitTime;
+            }
+            return null;
+        });
+
+        Registry::set(\OxidEsales\Eshop\Core\Config::class, $oConfig);
+
+        $oUtils = $this->getMock(\OxidEsales\Eshop\Core\Utils::class, array('redirect'));
+        $oUtils->method('redirect')->willReturn(null);
+        Registry::set(\OxidEsales\Eshop\Core\Utils::class, $oUtils);
+
+        $oTransactionHandler = $this->getMockBuilder(\Mollie\Payment\Application\Model\TransactionHandler\Payment::class)->disableOriginalConstructor()->getMock();
+        $oTransactionHandler->method('processTransaction')->willReturnCallback(function () use (&$aResults) {
+            if (count($aResults) > 1) {
+                return array_shift($aResults);
+            }
+            return $aResults[0];
+        });
+
+        $oWero = $this->getMockBuilder(Wero::class)->disableOriginalConstructor()->getMock();
+        $oWero->method('getTransactionHandler')->willReturn($oTransactionHandler);
+        $oWero->method('isStatusRecheckOnReturnNeeded')->willReturn($blRecheckNeeded);
+
+        $order = $this->getMockBuilder(Order::class)->disableOriginalConstructor()->getMock();
+        $order->method('isLoaded')->willReturn(true);
+        $order->method('__get')->with('oxorder__oxtransid')->willReturn(new \OxidEsales\Eshop\Core\Field("12345"));
+        $order->method('mollieGetPaymentModel')->willReturn($oWero);
+        $order->method('mollieGetTransaction')->willReturn(new \stdClass());
+        $order->method('finalizeOrder')->willReturn(1);
+
+        UtilsObject::setClassInstance(Order::class, $order);
+
+        $oOrderController = new \Mollie\Payment\extend\Application\Controller\OrderController();
+        $oOrderController->setUser($this->getMockBuilder(User::class)->disableOriginalConstructor()->getMock());
+        $oOrderController->setSession($oSession);
+
+        return $oOrderController;
+    }
+
+    public function testHandleMollieReturnWeroDeclinedWithinWaitTime()
+    {
+        $aSessionVars = [];
+        $oOrderController = $this->prepareWeroReturn(2000, [
+            ['success' => true, 'status' => 'pending'],
+            ['success' => true, 'status' => 'pending'],
+            ['success' => false, 'status' => 'failed'],
+        ], $aSessionVars);
+
+        $result = $oOrderController->handleMollieReturn();
+        $this->assertFalse($result);
+        $this->assertEquals(-50, $aSessionVars['payerror']);
+        $this->assertEquals(Registry::getLang()->translateString('MOLLIE_ERROR_ORDER_FAILED'), $aSessionVars['payerrortext']);
+    }
+
+    public function testHandleMollieReturnWeroStillPendingAfterWaitTime()
+    {
+        $aSessionVars = [];
+        $oOrderController = $this->prepareWeroReturn(300, [
+            ['success' => true, 'status' => 'pending'],
+        ], $aSessionVars);
+
+        $fStartTime = microtime(true);
+        $result = $oOrderController->handleMollieReturn();
+        $this->assertEquals("thankyou", $result);
+        $this->assertGreaterThanOrEqual(0.3, microtime(true) - $fStartTime);
+        $this->assertArrayNotHasKey('payerror', $aSessionVars);
+    }
+
+    public function testHandleMollieReturnWeroPaid()
+    {
+        $aSessionVars = [];
+        $oOrderController = $this->prepareWeroReturn(2000, [
+            ['success' => true, 'status' => 'paid'],
+            ['success' => false, 'status' => 'failed'], // must not be requested
+        ], $aSessionVars);
+
+        $result = $oOrderController->handleMollieReturn();
+        $this->assertEquals("thankyou", $result);
+    }
+
+    public function testHandleMollieReturnWeroWaitTimeDisabled()
+    {
+        $aSessionVars = [];
+        $oOrderController = $this->prepareWeroReturn(0, [
+            ['success' => true, 'status' => 'pending'],
+            ['success' => false, 'status' => 'failed'], // must not be requested
+        ], $aSessionVars);
+
+        $result = $oOrderController->handleMollieReturn();
+        $this->assertEquals("thankyou", $result);
+    }
+
+    public function testHandleMollieReturnNoRecheckForOtherPaymentMethods()
+    {
+        $aSessionVars = [];
+        $oOrderController = $this->prepareWeroReturn(2000, [
+            ['success' => true, 'status' => 'open'],
+            ['success' => false, 'status' => 'failed'], // must not be requested
+        ], $aSessionVars, false);
+
+        $result = $oOrderController->handleMollieReturn();
+        $this->assertEquals("thankyou", $result);
     }
 
     public function testRender()
