@@ -112,8 +112,8 @@ class MollieExpress extends FrontendController
 
     /**
      * Returns the basket for the express session
-     * Basket page: basket of the shop session
-     * Details page: temporary basket with the product only, the basket of the shop session is not changed
+     * Basket source (basket, mini basket and login page): basket of the shop session
+     * Details source: temporary basket with the product only, the basket of the shop session is not changed
      *
      * @param  string $sSource
      * @return Basket
@@ -370,7 +370,7 @@ class MollieExpress extends FrontendController
 
     /**
      * Ajax controller function: creates a Mollie checkout session for the express component
-     * Request parameters: source (basket|details), for details also aid, am, sel, persparam
+     * Request parameters: page (basket|minibasket|login|details), for details also aid, am, sel, persparam
      * Response: success, id and stoken (for validateSubmit), clientAccessToken, refreshIn (seconds until the browser
      * creates a new session), locale, wallets (wallet codes that may be shown)
      *
@@ -381,8 +381,8 @@ class MollieExpress extends FrontendController
         $aResponse = ['success' => false];
 
         try {
-            $sSource = Registry::getRequest()->getRequestEscapedParameter('source');
-            if ($this->isPostRequest() === false || Express::getInstance()->isExpressActiveForSource($sSource) === false) {
+            $sPage = Registry::getRequest()->getRequestEscapedParameter('page');
+            if ($this->isPostRequest() === false || Express::getInstance()->isExpressActiveForPage($sPage) === false) {
                 $this->sendJsonResponse($aResponse);
                 return;
             }
@@ -397,6 +397,7 @@ class MollieExpress extends FrontendController
                 return;
             }
 
+            $sSource = Express::getInstance()->getSourceForPage($sPage);
             $oBasket = $this->getExpressBasket($sSource);
             if ($oBasket->getProductsCount() == 0 || Express::getInstance()->getOrderErrorMessage($oBasket) !== '') {
                 // i.e. below the minimum order value: the buttons are not shown, the shop shows its own message in the basket

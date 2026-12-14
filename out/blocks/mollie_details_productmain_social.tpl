@@ -3,7 +3,7 @@
     [{oxhasrights ident="TOBASKET"}]
         [{assign var="oMollieExpressPrice" value=$oDetailsProduct->getBasketPrice(1, null, $oxcmp_basket)}]
         [{if $oMollieExpressPrice}]
-            [{oxid_include_dynamic file="mollieexpress.tpl" type="mollie" source="details" position="Details" amount=$oMollieExpressPrice->getBruttoPrice()}]
+            [{oxid_include_dynamic file="mollieexpress.tpl" type="mollie" page="details" position="Details" amount=$oMollieExpressPrice->getBruttoPrice()}]
         [{/if}]
     [{/oxhasrights}]
 [{/if}]

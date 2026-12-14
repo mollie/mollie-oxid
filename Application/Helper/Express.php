@@ -17,7 +17,8 @@ use OxidEsales\Eshop\Core\Registry;
 use OxidEsales\Eshop\Core\UtilsObject;
 
 /**
- * Helper for the Mollie express component (Apple Pay, Google Pay and PayPal buttons on basket and details page)
+ * Helper for the Mollie express component (Apple Pay, Google Pay and PayPal buttons on basket, mini basket, login and
+ * details page)
  */
 class Express
 {
@@ -36,6 +37,14 @@ class Express
      * Session variable for the cached payment methods of Mollie
      */
     const PAYMENT_METHODS_CACHE_VARIABLE = 'aMollieExpressPaymentMethods';
+
+    /**
+     * Pages with express buttons
+     */
+    const PAGE_BASKET = 'basket';
+    const PAGE_MINIBASKET = 'minibasket';
+    const PAGE_LOGIN = 'login';
+    const PAGE_DETAILS = 'details';
 
     /**
      * @var Express
@@ -78,20 +87,41 @@ class Express
     }
 
     /**
-     * Returns if the express buttons are activated for the given page (basket or details)
+     * Returns if the express buttons are activated for the given page
      *
-     * @param  string $sSource
+     * @param  string $sPage basket|minibasket|login|details
      * @return bool
      */
-    public function isExpressActiveForSource($sSource)
+    public function isExpressActiveForPage($sPage)
     {
-        if ($sSource === ExpressSession::SOURCE_BASKET) {
+        if ($sPage === self::PAGE_BASKET) {
             return (bool)Registry::getConfig()->getShopConfVar('blMollieExpressOnBasket');
         }
-        if ($sSource === ExpressSession::SOURCE_DETAILS) {
+        if ($sPage === self::PAGE_MINIBASKET) {
+            return (bool)Registry::getConfig()->getShopConfVar('blMollieExpressOnMiniBasket');
+        }
+        if ($sPage === self::PAGE_LOGIN) {
+            return (bool)Registry::getConfig()->getShopConfVar('blMollieExpressOnLogin');
+        }
+        if ($sPage === self::PAGE_DETAILS) {
             return (bool)Registry::getConfig()->getShopConfVar('blMollieExpressOnDetails');
         }
         return false;
+    }
+
+    /**
+     * Returns the source of the express session for the given page
+     * Details page: the product of the page, all other pages: the basket of the shop session
+     *
+     * @param  string $sPage
+     * @return string
+     */
+    public function getSourceForPage($sPage)
+    {
+        if ($sPage === self::PAGE_DETAILS) {
+            return ExpressSession::SOURCE_DETAILS;
+        }
+        return ExpressSession::SOURCE_BASKET;
     }
 
     /**

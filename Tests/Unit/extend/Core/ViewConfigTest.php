@@ -70,8 +70,8 @@ class ViewConfigTest extends UnitTestCase
 
     public function testMollieCanShowExpressButtonsInactive()
     {
-        $oExpress = $this->getMockBuilder(\Mollie\Payment\Application\Helper\Express::class)->setMethods(['isExpressActiveForSource', 'getAvailableWallets'])->getMock();
-        $oExpress->method('isExpressActiveForSource')->willReturn(false);
+        $oExpress = $this->getMockBuilder(\Mollie\Payment\Application\Helper\Express::class)->setMethods(['isExpressActiveForPage', 'getAvailableWallets'])->getMock();
+        $oExpress->method('isExpressActiveForPage')->willReturn(false);
         $oExpress->expects($this->never())->method('getAvailableWallets');
         UtilsObject::setClassInstance(\Mollie\Payment\Application\Helper\Express::class, $oExpress);
         \Mollie\Payment\Application\Helper\Express::destroyInstance();
@@ -85,8 +85,8 @@ class ViewConfigTest extends UnitTestCase
 
     public function testMollieCanShowExpressButtons()
     {
-        $oExpress = $this->getMockBuilder(\Mollie\Payment\Application\Helper\Express::class)->setMethods(['isExpressActiveForSource', 'getAvailableWallets'])->getMock();
-        $oExpress->method('isExpressActiveForSource')->willReturn(true);
+        $oExpress = $this->getMockBuilder(\Mollie\Payment\Application\Helper\Express::class)->setMethods(['isExpressActiveForPage', 'getAvailableWallets'])->getMock();
+        $oExpress->method('isExpressActiveForPage')->willReturn(true);
         $oExpress->method('getAvailableWallets')->with(10, $this->anything(), false)->willReturnOnConsecutiveCalls(['paypal' => 'molliepaypal'], []);
         UtilsObject::setClassInstance(\Mollie\Payment\Application\Helper\Express::class, $oExpress);
         \Mollie\Payment\Application\Helper\Express::destroyInstance();
@@ -95,6 +95,26 @@ class ViewConfigTest extends UnitTestCase
 
         $this->assertTrue($oViewConfig->mollieCanShowExpressButtons('details', 10));
         $this->assertFalse($oViewConfig->mollieCanShowExpressButtons('details', 10));
+
+        \Mollie\Payment\Application\Helper\Express::destroyInstance();
+    }
+
+    public function testMollieCanShowExpressButtonsMiniBasket()
+    {
+        $oExpress = $this->getMockBuilder(\Mollie\Payment\Application\Helper\Express::class)->setMethods(['isExpressActiveForPage', 'getAvailableWallets'])->getMock();
+        $oExpress->method('isExpressActiveForPage')->willReturn(true);
+        $oExpress->method('getAvailableWallets')->willReturn(['paypal' => 'molliepaypal']);
+        UtilsObject::setClassInstance(\Mollie\Payment\Application\Helper\Express::class, $oExpress);
+        \Mollie\Payment\Application\Helper\Express::destroyInstance();
+
+        $oViewConfig = $this->getMockBuilder(\Mollie\Payment\extend\Core\ViewConfig::class)->setMethods(['getTopActiveClassName'])->getMock();
+        $oViewConfig->method('getTopActiveClassName')->willReturnOnConsecutiveCalls('details', 'basket', 'user', 'order');
+
+        $this->assertTrue($oViewConfig->mollieCanShowExpressButtons('minibasket', 10));
+        $this->assertFalse($oViewConfig->mollieCanShowExpressButtons('minibasket', 10)); // basket page has its own buttons
+        $this->assertFalse($oViewConfig->mollieCanShowExpressButtons('minibasket', 10)); // login page has its own buttons
+        $this->assertFalse($oViewConfig->mollieCanShowExpressButtons('minibasket', 10)); // checkout
+        $this->assertTrue($oViewConfig->mollieCanShowExpressButtons('login', 10)); // the check is only for the mini basket
 
         \Mollie\Payment\Application\Helper\Express::destroyInstance();
     }
