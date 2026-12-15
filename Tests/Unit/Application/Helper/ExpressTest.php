@@ -54,24 +54,36 @@ class ExpressTest extends UnitTestCase
         return $oPrice;
     }
 
-    public function testIsExpressActiveForSource()
+    public function testIsExpressActiveForPage()
     {
         $oOriginalConfig = Registry::getConfig();
 
         $oConfig = $this->getMockBuilder(Config::class)->disableOriginalConstructor()->setMethods(['getShopConfVar'])->getMock();
         $oConfig->method('getShopConfVar')->willReturnCallback(function ($sVarName) {
-            return $sVarName === 'blMollieExpressOnBasket';
+            return $sVarName === 'blMollieExpressOnBasket' || $sVarName === 'blMollieExpressOnLogin';
         });
         Registry::set(Config::class, $oConfig);
 
         $oExpress = new Express();
 
-        $this->assertTrue($oExpress->isExpressActiveForSource(ExpressSession::SOURCE_BASKET));
-        $this->assertFalse($oExpress->isExpressActiveForSource(ExpressSession::SOURCE_DETAILS));
-        $this->assertFalse($oExpress->isExpressActiveForSource('unknown'));
-        $this->assertFalse($oExpress->isExpressActiveForSource(null));
+        $this->assertTrue($oExpress->isExpressActiveForPage(Express::PAGE_BASKET));
+        $this->assertTrue($oExpress->isExpressActiveForPage(Express::PAGE_LOGIN));
+        $this->assertFalse($oExpress->isExpressActiveForPage(Express::PAGE_MINIBASKET));
+        $this->assertFalse($oExpress->isExpressActiveForPage(Express::PAGE_DETAILS));
+        $this->assertFalse($oExpress->isExpressActiveForPage('unknown'));
+        $this->assertFalse($oExpress->isExpressActiveForPage(null));
 
         Registry::set(Config::class, $oOriginalConfig);
+    }
+
+    public function testGetSourceForPage()
+    {
+        $oExpress = new Express();
+
+        $this->assertEquals(ExpressSession::SOURCE_BASKET, $oExpress->getSourceForPage(Express::PAGE_BASKET));
+        $this->assertEquals(ExpressSession::SOURCE_BASKET, $oExpress->getSourceForPage(Express::PAGE_MINIBASKET));
+        $this->assertEquals(ExpressSession::SOURCE_BASKET, $oExpress->getSourceForPage(Express::PAGE_LOGIN));
+        $this->assertEquals(ExpressSession::SOURCE_DETAILS, $oExpress->getSourceForPage(Express::PAGE_DETAILS));
     }
 
     public function testGetAvailableWalletsTestMode()

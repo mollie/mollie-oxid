@@ -157,6 +157,8 @@ ni costes de configuración. Solo va a pagar por las transacciones exitosas. Y s
         ['template' => 'page/details/inc/productmain.tpl',      'block' => 'details_productmain_social',    'file' => 'mollie_details_productmain_social.tpl'], // after stock status and delivery time
         ['template' => 'page/checkout/basket.tpl',              'block' => 'basket_btn_next_top',           'file' => 'mollie_basket_btn_next_top.tpl'],
         ['template' => 'page/checkout/basket.tpl',              'block' => 'basket_btn_next_bottom',        'file' => 'mollie_basket_btn_next_bottom.tpl'],
+        ['template' => 'widget/minibasket/minibasket.tpl',      'block' => 'dd_layout_page_header_icon_menu_minibasket_functions', 'file' => 'mollie_minibasket_functions.tpl'],
+        ['template' => 'page/checkout/inc/options.tpl',         'block' => 'checkout_options_noreg_text',   'file' => 'mollie_checkout_options_noreg_text.tpl'],
     ],
     'settings'      => [
         ['group' => 'MOLLIE_GENERAL',           'name' => 'sMollieMode',                        'type' => 'select',     'value' => 'test',      'position' => 10, 'constraints' => 'live|test'],
@@ -179,6 +181,8 @@ ni costes de configuración. Solo va a pagar por las transacciones exitosas. Y s
         ['group' => 'MOLLIE_CRONJOBS',          'name' => 'sMollieCronExpressSessionCleanupActive', 'type' => 'bool',   'value' => '1',         'position' => 115],
         ['group' => 'MOLLIE_CRONJOBS',          'name' => 'sMollieCronSecureKey',               'type' => 'str',        'value' => '',          'position' => 120],
         ['group' => 'MOLLIE_EXPRESS',           'name' => 'blMollieExpressOnBasket',            'type' => 'bool',       'value' => '1',         'position' => 250],
+        ['group' => 'MOLLIE_EXPRESS',           'name' => 'blMollieExpressOnMiniBasket',        'type' => 'bool',       'value' => '1',         'position' => 252],
+        ['group' => 'MOLLIE_EXPRESS',           'name' => 'blMollieExpressOnLogin',             'type' => 'bool',       'value' => '1',         'position' => 254],
         ['group' => 'MOLLIE_EXPRESS',           'name' => 'blMollieExpressOnDetails',           'type' => 'bool',       'value' => '1',         'position' => 260],
         ['group' => 'MOLLIE_EXPRESS',           'name' => 'blMollieExpressShowTermsHint',       'type' => 'bool',       'value' => '1',         'position' => 270],
         ['group' => 'MOLLIE_PAYPAL',            'name' => 'blMolliePaypalVaultIsActive',        'type' => 'bool',       'value' => '0',         'position' => 300],

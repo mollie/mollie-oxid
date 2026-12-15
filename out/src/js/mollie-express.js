@@ -1,5 +1,6 @@
 /**
- * Mollie express component (Apple Pay, Google Pay and PayPal buttons) on the basket and the product details page
+ * Mollie express component (Apple Pay, Google Pay and PayPal buttons) on the basket, mini basket, login and product
+ * details page
  *
  * Flow: createSession (shop) -> Mollie.Checkout(clientAccessToken) -> express component mounted into each container
  * -> submit event -> validateSubmit (shop) -> payment in the wallet -> Mollie redirects to the shop
@@ -17,10 +18,13 @@
     var DETAILS_CHANGE_DELAY_MS = 600;
 
     /**
-     * Normal action buttons of the page (all standard themes), disabled while an express checkout is running
+     * Normal action buttons of the page (all standard themes), disabled while an express checkout is running.
+     * The buttons of the mini basket are found in the block of the express buttons (see getNormalButtons).
      */
     var NORMAL_BUTTONS = {
         basket: 'button.nextStep', // "Continue to the next step"
+        // "Continue" of the options "Purchase without registration" and "Open account", "Login" (also in the header)
+        login: 'button.nextStep, form[name="login"] [type="submit"]',
         details: '#toBasket' // "Add to cart"
     };
     var DISABLED_ATTRIBUTE = 'data-mollie-express-disabled';
@@ -31,10 +35,47 @@
     var groupCounter = 0;
 
     /**
+     * A transformed element is the frame of fixed elements in it. This applies to ancestors of the buttons as well,
+     * i.e. the dropdown of the mini basket, which Bootstrap positions with a transform (Popper). While the wallet dialog
+     * is shown, the transform of these ancestors is removed and their position is kept with margins instead.
+     *
+     * @param {HTMLElement} container
+     * @return {Function} restores the styles of the ancestors
+     */
+    function releaseTransformedAncestors(container) {
+        var changed = [];
+        for (var element = container.parentElement; element !== null && element !== document.body; element = element.parentElement) {
+            var style = window.getComputedStyle(element);
+            if (style.transform === 'none' && style.willChange.indexOf('transform') === -1) {
+                continue;
+            }
+
+            var before = element.getBoundingClientRect();
+            changed.push({element: element, style: element.getAttribute('style')});
+            element.style.transform = 'none';
+            element.style.willChange = 'auto';
+            var after = element.getBoundingClientRect();
+            element.style.marginLeft = (parseFloat(style.marginLeft) + before.left - after.left) + 'px';
+            element.style.marginTop = (parseFloat(style.marginTop) + before.top - after.top) + 'px';
+        }
+
+        return function () {
+            changed.forEach(function (item) {
+                if (item.style === null) {
+                    item.element.removeAttribute('style');
+                } else {
+                    item.element.setAttribute('style', item.style);
+                }
+            });
+        };
+    }
+
+    /**
      * Mollie shows the wallet dialog (i.e. the QR code of Apple Pay) by switching the iframe of the buttons to
      * position: fixed. The buttons are scaled down with a transform in mollie.css, but a transformed element is the
      * frame of fixed elements in it, so the dialog would only cover a scaled area next to the buttons.
-     * The container gets a class while the iframe is fixed, the scaling is removed for this time.
+     * The container gets a class while the iframe is fixed, the scaling is removed for this time. Transformed
+     * ancestors are released as well (see releaseTransformedAncestors).
      *
      * @param {HTMLElement} container
      * @param {HTMLElement} target element the component is mounted into
@@ -48,19 +89,95 @@
         }
 
         var isFullScreen = false;
+        var restoreAncestors = null;
         var update = function () {
             var wasFullScreen = isFullScreen;
             isFullScreen = window.getComputedStyle(iframe).position === 'fixed';
             container.classList.toggle('mollie-express-fullscreen', isFullScreen);
             if (wasFullScreen === false && isFullScreen === true) {
+                restoreAncestors = releaseTransformedAncestors(container);
                 onOpen();
             }
             if (wasFullScreen === true && isFullScreen === false) {
+                restoreAncestors();
+                restoreAncestors = null;
                 onClose();
             }
         };
         new MutationObserver(update).observe(iframe, {attributes: true, attributeFilter: ['class', 'style']});
         update();
+    }
+
+    /**
+     * Mini basket: the iframe of the buttons is scaled down in mollie.css, but the scaling does not change the layout.
+     * The space below the buttons is reduced by the scaled part of the height of the iframe. Mollie shows the buttons
+     * next to each other or, in a narrow box, below each other, so the height is not known in advance.
+     *
+     * @param {HTMLElement} target element the component is mounted into
+     */
+    function watchScaledHeight(target) {
+        var iframe = target.querySelector('iframe');
+        if (iframe === null || typeof ResizeObserver === 'undefined') {
+            return;
+        }
+
+        var update = function () {
+            if (window.getComputedStyle(iframe).position === 'fixed') {
+                return; // the wallet dialog is shown, see watchFullScreen
+            }
+            var scale = target.getBoundingClientRect().width / target.offsetWidth;
+            target.style.marginBottom = -Math.round(iframe.offsetHeight * (1 - scale)) + 'px';
+        };
+        new ResizeObserver(update).observe(iframe);
+    }
+
+    /**
+     * Mini basket: the buttons end exactly where the row with the buttons "Checkout" and "Display cart" of the theme
+     * ends. Wave extends this row and the article rows beyond the box with negative margins, Flow does not.
+     * Mollie draws the buttons with 3px space (4px scaled down) on each side of the iframe, the hint text has the same
+     * space (mollie.css), so it is aligned with the buttons.
+     *
+     * @param {HTMLElement} container
+     */
+    function alignWithThemeButtons(container) {
+        var functions = container.parentElement.querySelector('.functions');
+        if (functions === null) {
+            return;
+        }
+
+        var style = window.getComputedStyle(functions);
+        var left = parseFloat(style.marginLeft) || 0;
+        var right = parseFloat(style.marginRight) || 0;
+        container.style.marginLeft = (left - 3) + 'px';
+        container.style.marginRight = (right - 3) + 'px';
+    }
+
+    /**
+     * Login page: the themes give the three option boxes the height of the highest box when the page is loaded
+     * (oxEqualizer), possibly before the buttons are shown. The heights are calculated again when the height of the
+     * buttons changes. Equalized boxes are skipped by oxEqualizer, so their height is removed first.
+     *
+     * @param {HTMLElement} container
+     */
+    function watchEqualHeight(container) {
+        var options = container.closest('.checkoutOptions');
+        if (options === null || typeof ResizeObserver === 'undefined' || !window.jQuery || !window.oxEqualizer) {
+            return;
+        }
+        if (container.hasAttribute('data-mollie-equal-height')) {
+            return; // already observed, the buttons were mounted again with a new session
+        }
+        container.setAttribute('data-mollie-equal-height', '1');
+
+        var update = function () {
+            if (typeof window.isMobileDevice === 'function' && window.isMobileDevice()) {
+                return; // the themes do not equalize the boxes on mobile devices
+            }
+            var boxes = window.jQuery(options).find('.panel-body, .card-body');
+            boxes.css('height', '').removeClass('oxEqualized');
+            window.oxEqualizer.equalHeight(boxes);
+        };
+        new ResizeObserver(update).observe(container);
     }
 
     /**
@@ -111,16 +228,58 @@
     /**
      * All containers of one page type (i.e. basket top and bottom) share one session and one checkout
      *
-     * @param {string} source basket|details
+     * @param {string} page basket|minibasket|login|details
      * @param {HTMLElement[]} containers
      * @constructor
      */
-    function ExpressGroup(source, containers) {
-        this.source = source;
+    /**
+     * Links (i.e. in the mini basket) can not be disabled, they get the class "disabled" of Bootstrap instead
+     * (no pointer events) and are removed from the tab order.
+     *
+     * @param {HTMLElement} button
+     */
+    function disableButton(button) {
+        if (button.tagName === 'A') {
+            if (button.classList.contains('disabled')) {
+                return;
+            }
+            button.classList.add('disabled');
+            button.setAttribute('aria-disabled', 'true');
+            button.setAttribute('tabindex', '-1');
+        } else {
+            if (button.disabled) {
+                return;
+            }
+            button.disabled = true;
+        }
+        button.setAttribute(DISABLED_ATTRIBUTE, '1');
+    }
+
+    /**
+     * Enables a button again that was disabled by disableButton.
+     *
+     * @param {HTMLElement} button
+     */
+    function enableButton(button) {
+        if (!button.hasAttribute(DISABLED_ATTRIBUTE)) {
+            return;
+        }
+        if (button.tagName === 'A') {
+            button.classList.remove('disabled');
+            button.removeAttribute('aria-disabled');
+            button.removeAttribute('tabindex');
+        } else {
+            button.disabled = false;
+        }
+        button.removeAttribute(DISABLED_ATTRIBUTE);
+    }
+
+    function ExpressGroup(page, containers) {
+        this.page = page;
         this.containers = containers;
         this.shopUrl = containers[0].getAttribute('data-shop-url');
         this.stoken = containers[0].getAttribute('data-stoken') || ''; // createSession returns a new one if the session was started with it
-        this.form = source === 'details' ? containers[0].closest('form') : null;
+        this.form = page === 'details' ? containers[0].closest('form') : null;
         this.checkout = null;
         this.components = [];
         this.expressSessionId = null;
@@ -136,8 +295,22 @@
     }
 
     /**
-     * Disables the normal action buttons of the page ("Add to cart" / "Continue to the next step") while an express
-     * checkout is running, so the basket can not be changed or the normal checkout started at the same time.
+     * Normal action buttons of the page, see NORMAL_BUTTONS.
+     * Mini basket: "Checkout" and "Display basket", links in the same block as the express buttons.
+     *
+     * @return {HTMLElement[]}
+     */
+    ExpressGroup.prototype.getNormalButtons = function () {
+        if (this.page === 'minibasket') {
+            return Array.prototype.slice.call(this.containers[0].parentElement.querySelectorAll('.functions a'));
+        }
+        return Array.prototype.slice.call(document.querySelectorAll(NORMAL_BUTTONS[this.page]));
+    };
+
+    /**
+     * Disables the normal action buttons of the page ("Add to cart" / "Continue to the next step" / "Login" /
+     * "Checkout" and "Display basket" of the mini basket) while an express checkout is running, so the basket can not
+     * be changed or the normal checkout started at the same time.
      * Only buttons that were enabled are disabled, so they are enabled again with unlock.
      * While locked, it is checked regularly if the express checkout is still running (see unlockIfIdle).
      */
@@ -150,23 +323,13 @@
             }, LOCK_CHECK_INTERVAL_MS);
         }
 
-        var buttons = document.querySelectorAll(NORMAL_BUTTONS[this.source]);
-        Array.prototype.forEach.call(buttons, function (button) {
-            if (button.disabled === false) {
-                button.disabled = true;
-                button.setAttribute(DISABLED_ATTRIBUTE, '1');
-            }
-        });
+        this.getNormalButtons().forEach(disableButton);
     };
 
     ExpressGroup.prototype.unlock = function () {
         clearInterval(this.lockInterval);
         this.lockInterval = null;
-        var buttons = document.querySelectorAll(NORMAL_BUTTONS[this.source] + '[' + DISABLED_ATTRIBUTE + ']');
-        Array.prototype.forEach.call(buttons, function (button) {
-            button.disabled = false;
-            button.removeAttribute(DISABLED_ATTRIBUTE);
-        });
+        this.getNormalButtons().forEach(enableButton);
     };
 
     /**
@@ -257,7 +420,7 @@
         var params = new URLSearchParams(fnc === 'createSession' ? this.productParams : '');
         params.set('cl', 'mollieExpress');
         params.set('fnc', fnc);
-        params.set('source', this.source);
+        params.set('page', this.page);
         params.set('stoken', this.stoken);
         return params;
     };
@@ -316,6 +479,29 @@
     };
 
     /**
+     * Mini basket: the session is created when the dropdown of the mini basket is opened the first time, not on every
+     * page view. The container itself is hidden until the buttons are mounted, so its parent element is observed.
+     */
+    ExpressGroup.prototype.startWhenVisible = function () {
+        var self = this;
+        if (typeof IntersectionObserver === 'undefined') {
+            this.start();
+            return;
+        }
+
+        var observer = new IntersectionObserver(function (entries) {
+            var isVisible = entries.some(function (entry) {
+                return entry.isIntersecting;
+            });
+            if (isVisible) {
+                observer.disconnect();
+                self.start();
+            }
+        });
+        observer.observe(this.containers[0].parentElement);
+    };
+
+    /**
      * @param {Object} response of createSession
      */
     ExpressGroup.prototype.mount = function (response) {
@@ -340,6 +526,12 @@
                 Promise.resolve(component.mount('#' + target.id))
                     .then(function () {
                         container.style.display = '';
+                        if (self.page === 'minibasket') {
+                            watchScaledHeight(target);
+                        }
+                        if (self.page === 'login') {
+                            watchEqualHeight(container);
+                        }
                         watchFullScreen(container, target, function () {
                             self.isDialogOpen = true;
                             self.lock();
@@ -525,27 +717,34 @@
      * Initializes all express containers of the page that are not initialized yet
      */
     window.mollieExpressInit = function () {
-        var containersBySource = {};
+        var containersByPage = {};
         var containers = document.querySelectorAll('[data-mollie-express]:not([data-mollie-initialized])');
         Array.prototype.forEach.call(containers, function (container) {
             container.setAttribute('data-mollie-initialized', '1');
-            var source = container.getAttribute('data-mollie-express');
-            if (!containersBySource[source]) {
-                containersBySource[source] = [];
+            var page = container.getAttribute('data-mollie-express');
+            if (!containersByPage[page]) {
+                containersByPage[page] = [];
             }
-            containersBySource[source].push(container);
+            containersByPage[page].push(container);
         });
 
-        Object.keys(containersBySource).forEach(function (source) {
-            containersBySource[source].forEach(function (container) {
+        Object.keys(containersByPage).forEach(function (page) {
+            containersByPage[page].forEach(function (container) {
                 var target = container.querySelector('.mollie-express-buttons');
                 groupCounter++;
                 target.id = target.id + '_' + groupCounter; // ids have to be unique after a widget reload
             });
-            var group = new ExpressGroup(source, containersBySource[source]);
+            var group = new ExpressGroup(page, containersByPage[page]);
             group.watchProductForm();
             group.watchFocus();
-            group.start();
+            if (page === 'minibasket') {
+                alignWithThemeButtons(containersByPage[page][0]);
+            }
+            if (containersByPage[page][0].hasAttribute('data-start-when-visible')) {
+                group.startWhenVisible();
+            } else {
+                group.start();
+            }
         });
     };
 

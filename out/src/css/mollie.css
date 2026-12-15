@@ -152,6 +152,44 @@
     padding: 0 3px;
 }
 
+/*
+ * Login page ("Purchase without registration"): the buttons use the whole width of the box, below each other.
+ * They are not scaled like on the basket and details page: Mollie shows them below each other only up to a width of
+ * about 370px, the scaled iframe would be wider than the box and the buttons would be shown next to each other.
+ * Mollie draws the buttons with 4px space on each side, the negative margin aligns them with the box.
+ */
+.mollie-express-login {
+    margin-left: -4px;
+    margin-right: -4px;
+}
+
+.mollie-express-login .mollie-express-hint {
+    padding: 0 4px;
+    text-align: left;
+}
+
+/*
+ * Mini basket: smaller buttons next to each other. The iframe is scaled down to 80% (from 125% to the width of the box),
+ * the space below is adjusted to the height of the iframe in mollie-express.js (watchScaledHeight).
+ * The margins are for Flow, mollie-express.js aligns the buttons with the buttons of the theme (alignWithThemeButtons).
+ */
+.mollie-express-minibasket {
+    margin-left: -3px;
+    margin-right: -3px;
+}
+
+.mollie-express-minibasket .mollie-express-buttons {
+    width: 125%;
+    transform: scale(0.8);
+    transform-origin: 0 0;
+    margin-bottom: -11px; /* until it is calculated: 20% of 56px (buttons next to each other) */
+}
+
+.mollie-express-minibasket .mollie-express-hint {
+    padding: 0 3px;
+    text-align: left;
+}
+
 /* While Mollie shows the wallet dialog the iframe is fixed and has to cover the whole window, see mollie-express.js */
 .mollie-express.mollie-express-fullscreen .mollie-express-buttons {
     transform: none;

@@ -10,6 +10,19 @@ use Mollie\Payment\Application\Helper\Payment;
 class ViewConfig extends ViewConfig_parent
 {
     /**
+     * Controllers of the checkout (basket to thank you page), the mini basket shows no express buttons there
+     *
+     * @var array
+     */
+    protected $aMollieCheckoutControllers = [
+        'basket',
+        'user',
+        'payment',
+        'order',
+        'thankyou',
+    ];
+
+    /**
      * Returns if the show icons option was enabled in admin
      *
      * @return bool
@@ -69,15 +82,19 @@ class ViewConfig extends ViewConfig_parent
     }
 
     /**
-     * Determines if the express buttons can be shown on the given page (basket or details)
+     * Determines if the express buttons can be shown on the given page (basket, minibasket, login or details)
      *
-     * @param  string $sSource
+     * @param  string $sPage
      * @param  double $dAmount
      * @return bool
      */
-    public function mollieCanShowExpressButtons($sSource, $dAmount)
+    public function mollieCanShowExpressButtons($sPage, $dAmount)
     {
-        if (Express::getInstance()->isExpressActiveForSource($sSource) === false) {
+        if (Express::getInstance()->isExpressActiveForPage($sPage) === false) {
+            return false;
+        }
+        // The basket and the login page show their own buttons, in the further checkout steps the order is placed the normal way
+        if ($sPage === Express::PAGE_MINIBASKET && in_array($this->getTopActiveClassName(), $this->aMollieCheckoutControllers)) {
             return false;
         }
         // Without a request to Mollie, so the page is not delayed. The buttons are hidden until the session request,

@@ -1,10 +1,11 @@
-[{if $oViewConf->mollieCanShowExpressButtons($_mollie_source, $_mollie_amount)}]
+[{if $oViewConf->mollieCanShowExpressButtons($_mollie_page, $_mollie_amount)}]
     [{oxscript include=$oViewConf->mollieGetModuleFileUrl('out/src/js/mollie-express.js')}]
     [{* oxstyle does not work here: the buttons are included with oxid_include_dynamic after the styles of the page head were rendered *}]
     <link rel="stylesheet" href="[{$oViewConf->mollieGetModuleFileUrl('out/src/css/mollie.css')}]">
 
-    <div class="mollie-express mollie-express-[{$_mollie_source}]"
-         data-mollie-express="[{$_mollie_source}]"
+    <div class="mollie-express mollie-express-[{$_mollie_page}]"
+         data-mollie-express="[{$_mollie_page}]"
+         [{if $_mollie_page == "minibasket"}]data-start-when-visible="1"[{/if}]
          data-shop-url="[{$oViewConf->mollieGetShopUrl()|escape}]"
          data-stoken="[{$oViewConf->getSessionChallengeToken()}]"
          data-error-message="[{"MOLLIE_ERROR_SOMETHING_WENT_WRONG"|oxmultilangassign|escape}]"
