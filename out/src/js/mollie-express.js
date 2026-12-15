@@ -18,12 +18,13 @@
     var DETAILS_CHANGE_DELAY_MS = 600;
 
     /**
-     * Normal action buttons of the page (all standard themes), disabled while an express checkout is running
-     * The mini basket only has links, they can not be disabled
+     * Normal action buttons of the page (all standard themes), disabled while an express checkout is running.
+     * The buttons of the mini basket are found in the block of the express buttons (see getNormalButtons).
      */
     var NORMAL_BUTTONS = {
         basket: 'button.nextStep', // "Continue to the next step"
-        login: 'button.nextStep', // "Continue" of the options "Purchase without registration" and "Open account"
+        // "Continue" of the options "Purchase without registration" and "Open account", "Login" (also in the header)
+        login: 'button.nextStep, form[name="login"] [type="submit"]',
         details: '#toBasket' // "Add to cart"
     };
     var DISABLED_ATTRIBUTE = 'data-mollie-express-disabled';
@@ -231,6 +232,48 @@
      * @param {HTMLElement[]} containers
      * @constructor
      */
+    /**
+     * Links (i.e. in the mini basket) can not be disabled, they get the class "disabled" of Bootstrap instead
+     * (no pointer events) and are removed from the tab order.
+     *
+     * @param {HTMLElement} button
+     */
+    function disableButton(button) {
+        if (button.tagName === 'A') {
+            if (button.classList.contains('disabled')) {
+                return;
+            }
+            button.classList.add('disabled');
+            button.setAttribute('aria-disabled', 'true');
+            button.setAttribute('tabindex', '-1');
+        } else {
+            if (button.disabled) {
+                return;
+            }
+            button.disabled = true;
+        }
+        button.setAttribute(DISABLED_ATTRIBUTE, '1');
+    }
+
+    /**
+     * Enables a button again that was disabled by disableButton.
+     *
+     * @param {HTMLElement} button
+     */
+    function enableButton(button) {
+        if (!button.hasAttribute(DISABLED_ATTRIBUTE)) {
+            return;
+        }
+        if (button.tagName === 'A') {
+            button.classList.remove('disabled');
+            button.removeAttribute('aria-disabled');
+            button.removeAttribute('tabindex');
+        } else {
+            button.disabled = false;
+        }
+        button.removeAttribute(DISABLED_ATTRIBUTE);
+    }
+
     function ExpressGroup(page, containers) {
         this.page = page;
         this.containers = containers;
@@ -252,8 +295,22 @@
     }
 
     /**
-     * Disables the normal action buttons of the page ("Add to cart" / "Continue to the next step") while an express
-     * checkout is running, so the basket can not be changed or the normal checkout started at the same time.
+     * Normal action buttons of the page, see NORMAL_BUTTONS.
+     * Mini basket: "Checkout" and "Display basket", links in the same block as the express buttons.
+     *
+     * @return {HTMLElement[]}
+     */
+    ExpressGroup.prototype.getNormalButtons = function () {
+        if (this.page === 'minibasket') {
+            return Array.prototype.slice.call(this.containers[0].parentElement.querySelectorAll('.functions a'));
+        }
+        return Array.prototype.slice.call(document.querySelectorAll(NORMAL_BUTTONS[this.page]));
+    };
+
+    /**
+     * Disables the normal action buttons of the page ("Add to cart" / "Continue to the next step" / "Login" /
+     * "Checkout" and "Display basket" of the mini basket) while an express checkout is running, so the basket can not
+     * be changed or the normal checkout started at the same time.
      * Only buttons that were enabled are disabled, so they are enabled again with unlock.
      * While locked, it is checked regularly if the express checkout is still running (see unlockIfIdle).
      */
@@ -266,29 +323,13 @@
             }, LOCK_CHECK_INTERVAL_MS);
         }
 
-        if (!NORMAL_BUTTONS[this.page]) {
-            return;
-        }
-        var buttons = document.querySelectorAll(NORMAL_BUTTONS[this.page]);
-        Array.prototype.forEach.call(buttons, function (button) {
-            if (button.disabled === false) {
-                button.disabled = true;
-                button.setAttribute(DISABLED_ATTRIBUTE, '1');
-            }
-        });
+        this.getNormalButtons().forEach(disableButton);
     };
 
     ExpressGroup.prototype.unlock = function () {
         clearInterval(this.lockInterval);
         this.lockInterval = null;
-        if (!NORMAL_BUTTONS[this.page]) {
-            return;
-        }
-        var buttons = document.querySelectorAll(NORMAL_BUTTONS[this.page] + '[' + DISABLED_ATTRIBUTE + ']');
-        Array.prototype.forEach.call(buttons, function (button) {
-            button.disabled = false;
-            button.removeAttribute(DISABLED_ATTRIBUTE);
-        });
+        this.getNormalButtons().forEach(enableButton);
     };
 
     /**
