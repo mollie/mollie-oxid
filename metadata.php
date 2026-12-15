@@ -155,7 +155,6 @@ ni costes de configuración. Solo va a pagar por las transacciones exitosas. Y s
         ['template' => 'page/checkout/payment.tpl',             'block' => 'select_payment',                'file' => 'mollie_select_payment.tpl'],
         ['template' => 'page/checkout/payment.tpl',             'block' => 'checkout_payment_errors',       'file' => 'mollie_checkout_payment_errors.tpl'],
         ['template' => 'page/details/inc/productmain.tpl',      'block' => 'details_productmain_social',    'file' => 'mollie_details_productmain_social.tpl'], // after stock status and delivery time
-        ['template' => 'page/checkout/basket.tpl',              'block' => 'basket_btn_next_top',           'file' => 'mollie_basket_btn_next_top.tpl'],
         ['template' => 'page/checkout/basket.tpl',              'block' => 'basket_btn_next_bottom',        'file' => 'mollie_basket_btn_next_bottom.tpl'],
         ['template' => 'widget/minibasket/minibasket.tpl',      'block' => 'dd_layout_page_header_icon_menu_minibasket_functions', 'file' => 'mollie_minibasket_functions.tpl'],
         ['template' => 'page/checkout/inc/options.tpl',         'block' => 'checkout_options_noreg_text',   'file' => 'mollie_checkout_options_noreg_text.tpl'],
